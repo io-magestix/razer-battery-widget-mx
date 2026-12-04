@@ -20,6 +20,13 @@ const SYSTRAY_LOG_RE = /^systray_systrayv\d(\d*)\.log$/;
  */
 const WATCH_SETTLE_MS = 300;
 
+/**
+ * How often the log's size is checked. Windows often holds back change notices for a file another
+ * program keeps open and appends to (Synapse does), so the folder watch alone can miss updates;
+ * this check catches them within a second.
+ */
+const SIZE_CHECK_MS = 1000;
+
 function readBatteryLevel(powerStatus) {
   if (!powerStatus || typeof powerStatus !== 'object') return null;
   const raw =
@@ -46,6 +53,9 @@ class WatcherV4 extends WatchProcess {
     this.retryTimeout = null;
     this.dirWatcher = null;
     this.settleTimer = null;
+    this.sizeTimer = null;
+    this.lastLogStamp = '';
+    this.checkingSize = false;
     /** Set when a file change arrives mid-read, so the log is read once more afterwards. */
     this.readPending = false;
     this.reading = false;
@@ -58,6 +68,7 @@ class WatcherV4 extends WatchProcess {
       this.findLatestLogFile();
       if (!this.synapseV4LogPath) throw new Error('V4 log path not found');
       this.watchLogFolder();
+      this.watchLogSize();
       this.onLogChanged();
     } catch (e) {
       console.warn('WatcherV4 init error:', e.message);
@@ -65,39 +76,68 @@ class WatcherV4 extends WatchProcess {
     }
   }
 
+  /** Read the log shortly after a change; changes that arrive meanwhile join the same read. */
+  scheduleRead(isNewFile) {
+    if (this.settleTimer) {
+      this.settleTimer.newFile = this.settleTimer.newFile || isNewFile;
+      return;
+    }
+    const timer = setTimeout(() => {
+      this.settleTimer = null;
+      if (timer.newFile) this.findLatestLogFile();
+      this.onLogChanged();
+    }, WATCH_SETTLE_MS);
+    timer.newFile = isNewFile;
+    this.settleTimer = timer;
+  }
+
   /**
-   * Read the log as soon as Synapse writes to it. The whole folder is watched, so a new log file
-   * (after Synapse rotates its logs) is picked up too. The app's own 30 s refresh in main.js stays
-   * as a fallback in case the watch misses something or fails.
+   * Watch the log folder: catches new log files (after Synapse rotates its logs) right away, and
+   * writes to the log whenever Windows reports them. The app's own 30 s refresh in main.js stays
+   * as a last fallback.
    */
   watchLogFolder() {
     const dir = path.dirname(this.synapseV4LogPath);
     try {
       this.dirWatcher = fs.watch(dir, (eventType, fileName) => {
         if (fileName && !SYSTRAY_LOG_RE.test(String(fileName))) return;
-        const isNewFile = eventType === 'rename';
-        if (this.settleTimer) {
-          this.settleTimer.newFile = this.settleTimer.newFile || isNewFile;
-          return;
-        }
-        const timer = setTimeout(() => {
-          this.settleTimer = null;
-          if (timer.newFile) this.findLatestLogFile();
-          this.onLogChanged();
-        }, WATCH_SETTLE_MS);
-        timer.newFile = isNewFile;
-        this.settleTimer = timer;
+        this.scheduleRead(eventType === 'rename');
       });
       this.dirWatcher.on('error', (e) => {
-        console.warn('WatcherV4 watch error, relying on the 30 s refresh:', e.message);
-        this.closeWatcher();
+        console.warn('WatcherV4 folder watch error, relying on the size check:', e.message);
+        if (this.dirWatcher) this.dirWatcher.close();
+        this.dirWatcher = null;
       });
     } catch (e) {
-      console.warn('WatcherV4 could not watch the log folder, relying on the 30 s refresh:', e.message);
+      console.warn('WatcherV4 could not watch the log folder, relying on the size check:', e.message);
     }
   }
 
+  /** Check the current log's size and time every second; read it when they change. */
+  watchLogSize() {
+    this.sizeTimer = setInterval(async () => {
+      if (this.checkingSize || !this.synapseV4LogPath) return;
+      this.checkingSize = true;
+      try {
+        const st = await fsp.stat(this.synapseV4LogPath);
+        const stamp = `${this.synapseV4LogPath}|${st.size}|${st.mtimeMs}`;
+        if (this.lastLogStamp && stamp !== this.lastLogStamp) this.scheduleRead(false);
+        this.lastLogStamp = stamp;
+      } catch (_) {
+        // The log is gone (rotated or deleted): look for the newest one.
+        this.lastLogStamp = '';
+        this.scheduleRead(true);
+      } finally {
+        this.checkingSize = false;
+      }
+    }, SIZE_CHECK_MS);
+  }
+
   closeWatcher() {
+    if (this.sizeTimer) {
+      clearInterval(this.sizeTimer);
+      this.sizeTimer = null;
+    }
     if (this.dirWatcher) {
       try {
         this.dirWatcher.close();
