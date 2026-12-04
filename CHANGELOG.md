@@ -8,6 +8,8 @@
 
 ### Changed
 
+- **Portable .exe instead of an installer** — the app is now a single file you run from anywhere. "Start with Windows" and the tray icons point at that file rather than the temp folder it unpacks to.
+- **Releases are built by GitHub Actions** — pushing a `v*` tag builds the .exe on Windows and attaches it to a GitHub release.
 - **Devices fill the widget** — they share the space evenly, arrange themselves in a row, a column or a grid to fit the window, and scale with its size.
 - **Charge colour on the whole device** — the ring, icon, ⚡ and percentage all turn yellow-green at 40% and red at 20%.
 - **Refresh and hide buttons** — moved to the top-right corner and shown only while the pointer is over the widget.

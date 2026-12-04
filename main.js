@@ -19,6 +19,13 @@ if (!app.requestSingleInstanceLock()) {
 /** Added to the login item so a Windows-startup launch can honour "Start hidden". */
 const START_HIDDEN_ARG = '--start-hidden';
 
+/**
+ * Path of the .exe the user actually launched. The portable build unpacks itself to a temp folder
+ * on every start, so process.execPath points there; its launcher passes the real file's path in
+ * PORTABLE_EXECUTABLE_FILE.
+ */
+const LAUNCHER_PATH = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+
 let mainWindow = null;
 let windowResizeSession = null;
 
@@ -145,7 +152,7 @@ function saveSettings(settings) {
 function applyOpenAtLogin(enabled) {
   try {
     if (app.isPackaged) {
-      app.setLoginItemSettings({ openAtLogin: !!enabled, args: [START_HIDDEN_ARG] });
+      app.setLoginItemSettings({ openAtLogin: !!enabled, path: LAUNCHER_PATH, args: [START_HIDDEN_ARG] });
     } else {
       app.setLoginItemSettings({
         openAtLogin: !!enabled,
@@ -473,7 +480,7 @@ function createWindow({ show = true } = {}) {
  * builds (or a moved install) get their own GUIDs instead of failing to register the icon.
  */
 function trayGuid(slot) {
-  const h = crypto.createHash('sha1').update(`${process.execPath.toLowerCase()}|${slot}`).digest('hex');
+  const h = crypto.createHash('sha1').update(`${LAUNCHER_PATH.toLowerCase()}|${slot}`).digest('hex');
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
 }
 

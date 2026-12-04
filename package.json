@@ -22,9 +22,9 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/LeonardoVidolin/razer-battery-widget.git"
+    "url": "https://github.com/io-magestix/razer-battery-widget-mx.git"
   },
-  "homepage": "https://github.com/LeonardoVidolin/razer-battery-widget#readme",
+  "homepage": "https://github.com/io-magestix/razer-battery-widget-mx#readme",
   "devDependencies": {
     "electron": "^41.2.0",
     "electron-builder": "^26.8.1"
@@ -51,15 +51,12 @@
     ],
     "win": {
       "target": [
-        "nsis"
+        "portable"
       ],
       "signAndEditExecutable": false
     },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "runAfterFinish": true
+    "portable": {
+      "artifactName": "RazerBatteryWidget-${version}-portable.exe"
     }
   }
 }

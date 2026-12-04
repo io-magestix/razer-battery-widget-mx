@@ -4,10 +4,11 @@ A small Windows desktop widget that shows the battery level and charging state o
 
 <img width="439" height="265" alt="image" src="https://github.com/user-attachments/assets/eb03ec38-da64-43fe-8d12-d8c1872e3a83" />
 
-## Install
+## Download
 
-1. Download **Razer Battery Widget Setup x.x.x.exe** from the [latest release](https://github.com/LeonardoVidolin/razer-battery-widget/releases/latest).
-2. Run the installer and launch the app. The widget appears on the desktop and an icon in the system tray.
+Get **RazerBatteryWidget-x.x.x-portable.exe** from the [latest release](https://github.com/io-magestix/razer-battery-widget-mx/releases/latest) and run it. There is nothing to install: keep the file wherever you like. The widget appears on the desktop and an icon in the system tray.
+
+The .exe is not code-signed, so Windows SmartScreen may warn on first launch (**More info → Run anyway**). Each start takes a few seconds while the file unpacks itself.
 
 **Requires** Windows 10 or 11 and [Razer Synapse 3](https://www.razer.com/synapse-3) or [Synapse 4](https://www.razer.com/synapse) running in the background. Battery data is read from Synapse's logs, so no drivers or admin rights are needed.
 
@@ -45,18 +46,27 @@ Headphones, keyboard and mouse have fixed slots. Other devices, and a second dev
 ```bash
 npm install
 npm start          # run from source
-npm run build      # Windows installer in dist/
+npm run build      # portable .exe in dist/ (Windows only)
 npm run tray-icon  # regenerate the tray icon
 ```
 
-If the build fails because `app.asar` is locked, close the running widget, or build to another folder with `npm run dist:fresh` (`dist-new/`) or `npm run dist:install` (`dist-install/`).
+**Releases are built by GitHub Actions** (`.github/workflows/build.yml`). Push a version tag and the workflow builds the portable .exe on Windows and attaches it to a new release:
+
+```bash
+git tag v1.8.0
+git push origin v1.8.0
+```
+
+The tag sets the app version. Running the workflow by hand from the Actions tab builds without a release; the .exe is under the run's **Artifacts**.
+
+If a local build fails because `app.asar` is locked, close the running widget, or build to another folder with `npm run dist:fresh` (`dist-new/`).
 
 Battery data comes from the Synapse logs (the same approach as [razer-taskbar](https://github.com/sanraith/razer-taskbar)):
 
 - **Synapse 3:** `%LOCALAPPDATA%\Razer\Synapse3\Log\Razer Synapse 3.log`
 - **Synapse 4:** `%LOCALAPPDATA%\Razer\RazerAppEngine\User Data\Logs\systray_systrayv*.log`
 
-To support more products, extend the device keywords in `renderer.js`. Release checklist and Git setup are in [docs/](docs/).
+To support more products, extend the device keywords in `renderer.js`.
 
 ## License
 
