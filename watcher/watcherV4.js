@@ -149,23 +149,29 @@ class WatcherV4 extends WatchProcess {
         if (batteryPercentage === null) continue;
         const s = String(x.powerStatus.chargingStatus || '').toLowerCase().trim();
         const apiSaysCharging = s === 'charging' || s === 'charge';
+        // Synapse keeps a switched-off or out-of-range device in its list at 0% and not charging.
+        // Treat that as disconnected and keep the last real reading, so the icon goes grey at the
+        // old level instead of showing an empty red battery.
+        const connected = !(batteryPercentage === 0 && !apiSaysCharging);
+        if (!connected && prev && prev.batteryPercentage > 0) batteryPercentage = prev.batteryPercentage;
         parsed.push({
           handle,
           name,
           batteryPercentage,
           apiSaysCharging,
+          connected,
         });
       }
       // Synapse often reports "charging" for all devices; show lightning only for one. Prefer the one with highest battery (likely the one plugged in and full).
-      const chargingCandidates = parsed.filter((d) => d.apiSaysCharging);
+      const chargingCandidates = parsed.filter((d) => d.apiSaysCharging && d.connected);
       const onlyOneChargingHandle =
         chargingCandidates.length > 1
           ? (chargingCandidates.sort((a, b) => b.batteryPercentage - a.batteryPercentage)[0]?.handle ?? null)
           : chargingCandidates.length === 1
             ? chargingCandidates[0].handle
             : null;
-      // Synapse lists only the devices it can reach; any device missing from its latest list is
-      // disconnected (switched off, out of range, unplugged) and keeps its last battery reading.
+      // A device missing from Synapse's latest list is disconnected too (e.g. its dongle was
+      // unplugged) and keeps its last battery reading.
       const present = new Set(parsed.map((d) => d.handle));
       for (const [handle, device] of this.devices) {
         if (!present.has(handle)) this.devices.set(handle, { ...device, isCharging: false, isConnected: false });
@@ -176,7 +182,7 @@ class WatcherV4 extends WatchProcess {
           handle: d.handle,
           batteryPercentage: d.batteryPercentage,
           isCharging: onlyOneChargingHandle === d.handle,
-          isConnected: true,
+          isConnected: d.connected,
         });
       }
       this.onDeviceUpdate(this.devices);
