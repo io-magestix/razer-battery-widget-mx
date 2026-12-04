@@ -164,6 +164,12 @@ class WatcherV4 extends WatchProcess {
           : chargingCandidates.length === 1
             ? chargingCandidates[0].handle
             : null;
+      // Synapse lists only the devices it can reach; any device missing from its latest list is
+      // disconnected (switched off, out of range, unplugged) and keeps its last battery reading.
+      const present = new Set(parsed.map((d) => d.handle));
+      for (const [handle, device] of this.devices) {
+        if (!present.has(handle)) this.devices.set(handle, { ...device, isCharging: false, isConnected: false });
+      }
       for (const d of parsed) {
         this.devices.set(d.handle, {
           name: d.name,

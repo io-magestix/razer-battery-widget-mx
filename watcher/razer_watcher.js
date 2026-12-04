@@ -49,6 +49,11 @@ class RazerWatcher {
         byName.set(k, d);
         continue;
       }
+      // A connected entry beats one Synapse has lost; otherwise prefer a real battery % over 0%.
+      if ((prev.isConnected !== false) !== (d.isConnected !== false)) {
+        if (d.isConnected !== false) byName.set(k, d);
+        continue;
+      }
       const pa = Number(prev.batteryPercentage) || 0;
       const pb = Number(d.batteryPercentage) || 0;
       if (pa === 0 && pb > 0) byName.set(k, d);

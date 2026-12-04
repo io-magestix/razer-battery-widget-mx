@@ -188,7 +188,9 @@ class WatcherV3 extends WatchProcess {
       for (const [handle, device] of this.devices) {
         const li = loadedIndices.get(handle) ?? -1;
         const ri = removedIndices.get(handle) ?? -1;
-        device.isConnected = li > ri;
+        // Disconnected only when the last event for it is a removal; with neither event in the log
+        // (e.g. after a log rotation) a device that reports batteries counts as connected.
+        device.isConnected = ri < 0 || li > ri;
       }
 
       const chargingHandles = [...this.devices.entries()].filter(([, d]) => d.isCharging).map(([h]) => h);
