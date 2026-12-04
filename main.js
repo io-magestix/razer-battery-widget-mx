@@ -341,11 +341,17 @@ function sharedMenuItems(t) {
   ];
 }
 
+/** "78% (charging)", or "disconnected, last 78%" once Synapse has lost the device. */
+function deviceStatus(it) {
+  if (it.connected === false) return `disconnected, last ${it.pct}%`;
+  return `${it.pct}%${it.charging ? ' (charging)' : ''}`;
+}
+
 /** A device icon's menu: the device itself (name, Show as, Hide), then the shared items. */
 function deviceMenu(t, it) {
   const name = String(it.name || 'Device');
   return Menu.buildFromTemplate([
-    { label: `${name} — ${it.pct}%${it.charging ? ' (charging)' : ''}`, enabled: false },
+    { label: `${name} — ${deviceStatus(it)}`, enabled: false },
     {
       label: 'Show as',
       submenu: [
@@ -422,7 +428,7 @@ function updateDeviceTrays(list) {
     } else {
       t.setImage(icon);
     }
-    t.setToolTip(`${String(it.name || 'Device')} — ${it.pct}%${it.charging ? ' (charging)' : ''}`);
+    t.setToolTip(`${String(it.name || 'Device')} — ${deviceStatus(it)}`);
     t.setContextMenu(deviceMenu(t, it));
   }
   for (const [key, t] of deviceTrays) {

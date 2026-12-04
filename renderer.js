@@ -40,6 +40,11 @@
     return deviceOverrides[deviceKey(d)] === 'hidden';
   }
 
+  /** Watchers set isConnected; a device without the flag counts as connected. */
+  function isConnected(d) {
+    return d.isConnected !== false;
+  }
+
   function resolveDeviceType(d) {
     const ov = deviceOverrides[deviceKey(d)];
     if (ov && ICON_TYPES.includes(ov)) return ov;
@@ -47,6 +52,8 @@
   }
 
   function preferBetterBatteryReading(a, b) {
+    // A connected device wins its slot over one Synapse has lost.
+    if (isConnected(a) !== isConnected(b)) return isConnected(a) ? a : b;
     const ap = Number(a.batteryPercentage) || 0;
     const bp = Number(b.batteryPercentage) || 0;
     if (ap === 0 && bp > 0) return b;
@@ -83,6 +90,9 @@
   const TRAY_PX = [16, 24, 32];
 
   /** Charge colours: green, amber at 40% or less, red at 20% or less. */
+  /** Disconnected devices keep their last charge level, drawn in grey. */
+  const DISCONNECTED = '#9a9a9a';
+
   function levelColor(pct) {
     if (pct <= 20) return '#ff3b3b';
     if (pct <= 40) return '#ffb020';
@@ -257,13 +267,18 @@
     return c;
   }
 
+  /** Charging bolt outline, 15 x 32 units, drawn BOLT_SCALE times larger in the bottom-right corner. */
+  const BOLT = [[12, 0], [0, 16], [7, 16], [2, 32], [15, 14], [8, 14]];
+  const BOLT_SCALE = 1.75; // about three times the area of the original bolt
+
   function drawBolt(ctx, S) {
-    const k = S / 64; // designed on a 64 px grid, bottom-right corner
-    const pts = [[56, 30], [44, 46], [51, 46], [46, 62], [59, 44], [52, 44]];
+    const k = (S / 64) * BOLT_SCALE; // designed on a 64 px grid
+    const x0 = S - 1 - 15 * k;
+    const y0 = S - 1 - 32 * k;
     ctx.beginPath();
-    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * k, y * k) : ctx.moveTo(x * k, y * k)));
+    BOLT.forEach(([x, y], i) => (i ? ctx.lineTo(x0 + x * k, y0 + y * k) : ctx.moveTo(x0 + x * k, y0 + y * k)));
     ctx.closePath();
-    ctx.lineWidth = Math.max(1.5, 4 * k);
+    ctx.lineWidth = Math.max(1.5, (4 * S) / 64);
     ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
     ctx.stroke();
@@ -274,12 +289,13 @@
   /**
    * The device's silhouette as a battery, as an S x S PNG: the shape fills with the charge colour
    * up to the charge level (bottom-up, or left to right for wide shapes) and the rest is a faint
-   * shade of the same colour. A yellow bolt in the corner marks charging. The exact % is in the tooltip.
+   * shade of the same colour. A yellow bolt in the corner marks charging. A disconnected device is
+   * drawn in grey at its last known level, without the bolt. The exact % is in the tooltip.
    */
-  function drawTrayIconDataURL(S, pct, charging, type) {
+  function drawTrayIconDataURL(S, pct, charging, type, connected) {
     const c = newCanvas(S);
     const ctx = c.getContext('2d');
-    const color = levelColor(pct);
+    const color = connected ? levelColor(pct) : DISCONNECTED;
     const mask = shapeMask(type, S);
     const b = maskBounds(mask);
 
@@ -302,7 +318,7 @@
     cc.drawImage(mask, 0, 0);
     ctx.drawImage(charge, 0, 0);
 
-    if (charging) drawBolt(ctx, S);
+    if (charging && connected) drawBolt(ctx, S);
     return c.toDataURL('image/png');
   }
 
@@ -313,7 +329,8 @@
     for (const { type, device: d, slot } of pickDevices(lastDevices)) {
       if (!d || d.handle == null) continue;
       const pct = Math.max(0, Math.min(100, Math.round(Number(d.batteryPercentage) || 0)));
-      const charging = !!d.isCharging;
+      const connected = isConnected(d);
+      const charging = connected && !!d.isCharging;
       const override = deviceOverrides[deviceKey(d)];
       items.push({
         type,
@@ -323,7 +340,8 @@
         override: ICON_TYPES.includes(override) ? override : null,
         pct,
         charging,
-        icons: Object.fromEntries(TRAY_PX.map((px) => [px, drawTrayIconDataURL(px, pct, charging, type)])),
+        connected,
+        icons: Object.fromEntries(TRAY_PX.map((px) => [px, drawTrayIconDataURL(px, pct, charging, type, connected)])),
       });
     }
     window.electronAPI.setTrayBatteryIcons(items);
