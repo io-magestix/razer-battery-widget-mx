@@ -1,104 +1,115 @@
 /**
- * Creates assets/tray-icon.png (32x32 Razer-green battery icon) for the system tray.
+ * Draws the app's battery icon (no dependencies) and writes it as PNG:
+ *   assets/tray-icon.png  32x32   tray icon shown while there are no device icons
+ *   build/icon.png       256x256  .exe icon (electron-builder turns it into the .ico)
  * Run: node scripts/create-tray-icon.js
  */
 const fs = require('fs');
 const zlib = require('zlib');
 const path = require('path');
 
-const SIZE = 32;
-const GREEN = { r: 0, g: 255, b: 0 };
-const DARK = { r: 20, g: 30, b: 20 };
+const GREEN = [0, 255, 0];
+const DARK = [16, 22, 16];
 
-function crc32(buf, start, len) {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-    table[n] = c >>> 0;
-  }
-  let c = 0 ^ (-1);
-  for (let i = 0; i < len; i++) c = table[(c ^ buf[start + i]) & 0xff] ^ (c >>> 8);
-  return (c ^ -1) >>> 0;
+/** Is (x, y) inside the rounded rectangle x0..x1, y0..y1 with corner radius r? All in 0..1 units. */
+function inRoundRect(x, y, x0, y0, x1, y1, r) {
+  if (x < x0 || x > x1 || y < y0 || y > y1) return false;
+  const cx = Math.min(Math.max(x, x0 + r), x1 - r);
+  const cy = Math.min(Math.max(y, y0 + r), y1 - r);
+  return (x - cx) ** 2 + (y - cy) ** 2 <= r * r;
 }
 
-function writeU32BE(buf, offset, val) {
-  buf[offset] = (val >>> 24) & 0xff;
-  buf[offset + 1] = (val >>> 16) & 0xff;
-  buf[offset + 2] = (val >>> 8) & 0xff;
-  buf[offset + 3] = val & 0xff;
+/**
+ * Colour at a point of the unit square: an upright battery with a green outline and terminal,
+ * a dark inside and a green charge level filling the lower two thirds. Null = transparent.
+ */
+function colorAt(x, y) {
+  const body = [0.2, 0.17, 0.8, 0.95, 0.11];
+  const stroke = 0.075;
+  if (inRoundRect(x, y, 0.38, 0.05, 0.62, 0.2, 0.04)) return GREEN; // terminal
+  if (!inRoundRect(x, y, ...body)) return null;
+  const [x0, y0, x1, y1, r] = body;
+  const inner = [x0 + stroke, y0 + stroke, x1 - stroke, y1 - stroke, r - stroke];
+  if (!inRoundRect(x, y, ...inner)) return GREEN; // outline
+  const gap = 0.055;
+  if (inRoundRect(x, y, inner[0] + gap, 0.42, inner[2] - gap, inner[3] - gap, 0.04)) return GREEN; // charge
+  return DARK;
 }
 
-function pixel(x, y) {
-  const bodyLeft = 6, bodyRight = 26, bodyTop = 10, bodyBottom = 28;
-  const tipLeft = 12, tipRight = 20, tipBottom = 10;
-  const stroke = 2;
-  const inBody = x >= bodyLeft + stroke && x <= bodyRight - stroke && y >= bodyTop + stroke && y <= bodyBottom - stroke;
-  const onBodyEdge =
-    (x >= bodyLeft && x <= bodyRight && (y <= bodyTop + stroke || y >= bodyBottom - stroke)) ||
-    (y >= bodyTop && y <= bodyBottom && (x <= bodyLeft + stroke || x >= bodyRight - stroke));
-  const onTip = y >= 2 && y <= tipBottom && x >= tipLeft && x <= tipRight && (x <= tipLeft + stroke || x >= tipRight - stroke || y >= tipBottom - stroke);
-  if (onBodyEdge || onTip) return GREEN;
-  if (inBody) return DARK;
-  return null;
-}
-
-// PNG scanlines: each row = filter byte (0) + SIZE * 4 bytes RGBA
-const raw = Buffer.alloc(SIZE * (1 + SIZE * 4));
-let off = 0;
-for (let y = 0; y < SIZE; y++) {
-  raw[off++] = 0;
-  for (let x = 0; x < SIZE; x++) {
-    const p = pixel(x, y);
-    if (p) {
-      raw[off++] = p.r;
-      raw[off++] = p.g;
-      raw[off++] = p.b;
-      raw[off++] = 255;
-    } else {
-      raw[off++] = 0;
-      raw[off++] = 0;
-      raw[off++] = 0;
-      raw[off++] = 0;
+/** RGBA pixels with 4x4 supersampling, so edges stay smooth at every size. */
+function renderPixels(size) {
+  const N = 4;
+  const px = Buffer.alloc(size * size * 4);
+  for (let py = 0; py < size; py++) {
+    for (let pxl = 0; pxl < size; pxl++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let sy = 0; sy < N; sy++) {
+        for (let sx = 0; sx < N; sx++) {
+          const c = colorAt((pxl + (sx + 0.5) / N) / size, (py + (sy + 0.5) / N) / size);
+          if (!c) continue;
+          r += c[0];
+          g += c[1];
+          b += c[2];
+          a += 1;
+        }
+      }
+      const o = (py * size + pxl) * 4;
+      if (a > 0) {
+        px[o] = Math.round(r / a);
+        px[o + 1] = Math.round(g / a);
+        px[o + 2] = Math.round(b / a);
+        px[o + 3] = Math.round((255 * a) / (N * N));
+      }
     }
   }
+  return px;
 }
 
-const deflated = zlib.deflateSync(raw, { level: 9 });
+const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+  let c = n;
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+  return c >>> 0;
+});
 
-// PNG signature
-const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+function crc32(buf) {
+  let c = 0xffffffff;
+  for (const byte of buf) c = CRC_TABLE[(c ^ byte) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
 
-// IHDR chunk: length(4) + "IHDR"(4) + data(13) + crc(4)
-// Data: width(4), height(4), bitDepth(1), colorType(1)=6, compression(1)=0, filter(1)=0, interlace(1)=0
-const ihdrData = Buffer.alloc(13);
-writeU32BE(ihdrData, 0, SIZE);
-writeU32BE(ihdrData, 4, SIZE);
-ihdrData[8] = 8;
-ihdrData[9] = 6;
-ihdrData[10] = 0;
-ihdrData[11] = 0;
-ihdrData[12] = 0;
-const ihdrChunk = Buffer.alloc(12 + 13);
-writeU32BE(ihdrChunk, 0, 13);
-ihdrChunk.write('IHDR', 4);
-ihdrData.copy(ihdrChunk, 8);
-writeU32BE(ihdrChunk, 21, crc32(ihdrChunk, 4, 17));
+function chunk(type, data) {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([len, body, crc]);
+}
 
-// IDAT chunk
-const idatChunk = Buffer.alloc(12 + deflated.length);
-writeU32BE(idatChunk, 0, deflated.length);
-idatChunk.write('IDAT', 4);
-deflated.copy(idatChunk, 8);
-writeU32BE(idatChunk, 8 + deflated.length, crc32(idatChunk, 4, 4 + deflated.length));
+function encodePng(size, rgba) {
+  // Each scanline: filter byte 0, then the row's RGBA bytes.
+  const raw = Buffer.alloc(size * (1 + size * 4));
+  for (let y = 0; y < size; y++) rgba.copy(raw, y * (1 + size * 4) + 1, y * size * 4, (y + 1) * size * 4);
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(size, 0);
+  ihdr.writeUInt32BE(size, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw, { level: 9 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
 
-// IEND chunk
-const iendChunk = Buffer.alloc(12);
-iendChunk.write('IEND', 4);
-writeU32BE(iendChunk, 8, crc32(iendChunk, 4, 4));
-
-const out = Buffer.concat([signature, ihdrChunk, idatChunk, iendChunk]);
-const assetsDir = path.join(__dirname, '..', 'assets');
-fs.mkdirSync(assetsDir, { recursive: true });
-fs.writeFileSync(path.join(assetsDir, 'tray-icon.png'), out);
-console.log('Created assets/tray-icon.png');
+const root = path.join(__dirname, '..');
+for (const [rel, size] of [['assets/tray-icon.png', 32], ['build/icon.png', 256]]) {
+  const file = path.join(root, rel);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, encodePng(size, renderPixels(size)));
+  console.log(`Created ${rel} (${size}x${size})`);
+}
