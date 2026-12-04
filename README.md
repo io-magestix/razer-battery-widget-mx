@@ -12,8 +12,8 @@ The .exe is not code-signed, so Windows SmartScreen may warn on first launch (**
 
 ## Tray icons
 
-- **One icon per device:** its symbol inside a ring that fills with the charge. Ring and symbol are green, yellow-green at 40% and red at 20%; a yellow ⚡ means charging. Hover for the name and exact percentage.
-- **Menu:** click or right-click a device icon for **Show as** (change its symbol), **Hide this device**, the **Devices** toggles (Headphones / Keyboard / Mouse), **Hidden devices**, **Light taskbar colors**, **Refresh now**, **Start with Windows** and **Quit**.
+- **One icon per device**, shaped like the device and filled with its charge: bottom-up for headphones, mice and speakers, left to right for keyboards and controllers. Green, amber at 40% or less, red at 20% or less; the uncharged part is a faint shade of the same colour, so a low device reads red at a glance. A yellow ⚡ means charging. Hover for the name and exact percentage.
+- **Menu:** click or right-click a device icon for **Show as** (change its symbol), **Hide this device**, the **Devices** toggles (Headphones / Keyboard / Mouse), **Hidden devices**, **Refresh now**, **Start with Windows** and **Quit**.
 - **No devices yet?** A green battery icon stands in with the same menu until device icons appear. If Synapse still sends no data after 45 s, a notification offers to open it.
 - **Windows may hide new icons** under the ^ arrow: drag them onto the taskbar, or turn them on in **Settings → Personalization → Taskbar → Other system tray icons**.
 

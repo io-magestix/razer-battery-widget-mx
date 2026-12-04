@@ -57,8 +57,6 @@ function defaultSettings() {
     deviceVisibility: { headphones: true, keyboard: true, mouse: true },
     /** Per-device icon choice or "hidden", keyed by lowercase device name (absent = auto-detect). */
     deviceOverrides: {},
-    /** Darker colours and a light outline, for a light taskbar. */
-    lightTaskbarColors: false,
   };
 }
 
@@ -327,16 +325,6 @@ function sharedMenuItems(t) {
           },
         ]
       : []),
-    { type: 'separator' },
-    {
-      label: 'Light taskbar colors',
-      type: 'checkbox',
-      checked: !!settings.lightTaskbarColors,
-      click: (item) => {
-        saveSettings({ ...loadSettings(), lightTaskbarColors: item.checked });
-        pushSettingsToRenderer(); // the renderer redraws every icon
-      },
-    },
     { type: 'separator' },
     { label: 'Refresh now', click: () => tickDevicesFromMain() },
     {

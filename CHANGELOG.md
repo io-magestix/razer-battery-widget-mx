@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Silhouette tray icons** — each icon is now the device's own solid shape, filled with the charge (bottom-up for tall devices, left to right for wide ones), instead of a thin ring around a small symbol. Bolder colours: green, amber at 40% or less, red at 20% or less, with the uncharged part a faint shade of the same colour. Keys and buttons are cut out only at 24 and 32 px.
+
+### Removed
+
+- **Light taskbar colors** — the dark-taskbar colours read well on a light taskbar too, so the toggle is gone.
+
 ## [1.9.0] — 2026-12-04
 
 ### Changed
