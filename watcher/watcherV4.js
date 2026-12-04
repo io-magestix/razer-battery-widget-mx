@@ -14,7 +14,11 @@ const SynapseV4LogDir = path.resolve(
 /** Same pattern as razer_watcher.getV4Candidates (was v2-only here and could miss systray_systrayv3.log, etc.). */
 const SYSTRAY_LOG_RE = /^systray_systrayv\d(\d*)\.log$/;
 
-const REFRESH_INTERVAL_MS = 30 * 1000;
+/**
+ * Synapse writes several log lines per update; wait this long after the first file change so they
+ * are read together. Changes show up in the tray within about this long.
+ */
+const WATCH_SETTLE_MS = 300;
 
 function readBatteryLevel(powerStatus) {
   if (!powerStatus || typeof powerStatus !== 'object') return null;
@@ -40,7 +44,11 @@ class WatcherV4 extends WatchProcess {
     this.synapseV4LogPath = null;
     this.candidatePaths = [];
     this.retryTimeout = null;
-    this.pollInterval = null;
+    this.dirWatcher = null;
+    this.settleTimer = null;
+    /** Set when a file change arrives mid-read, so the log is read once more afterwards. */
+    this.readPending = false;
+    this.reading = false;
     this.latestParsedTimestamp = '';
   }
 
@@ -49,7 +57,7 @@ class WatcherV4 extends WatchProcess {
       this.stop();
       this.findLatestLogFile();
       if (!this.synapseV4LogPath) throw new Error('V4 log path not found');
-      this.pollInterval = setInterval(() => this.onLogChanged(true), REFRESH_INTERVAL_MS);
+      this.watchLogFolder();
       this.onLogChanged();
     } catch (e) {
       console.warn('WatcherV4 init error:', e.message);
@@ -57,11 +65,53 @@ class WatcherV4 extends WatchProcess {
     }
   }
 
-  stop() {
-    if (this.pollInterval) {
-      clearInterval(this.pollInterval);
-      this.pollInterval = null;
+  /**
+   * Read the log as soon as Synapse writes to it. The whole folder is watched, so a new log file
+   * (after Synapse rotates its logs) is picked up too. The app's own 30 s refresh in main.js stays
+   * as a fallback in case the watch misses something or fails.
+   */
+  watchLogFolder() {
+    const dir = path.dirname(this.synapseV4LogPath);
+    try {
+      this.dirWatcher = fs.watch(dir, (eventType, fileName) => {
+        if (fileName && !SYSTRAY_LOG_RE.test(String(fileName))) return;
+        const isNewFile = eventType === 'rename';
+        if (this.settleTimer) {
+          this.settleTimer.newFile = this.settleTimer.newFile || isNewFile;
+          return;
+        }
+        const timer = setTimeout(() => {
+          this.settleTimer = null;
+          if (timer.newFile) this.findLatestLogFile();
+          this.onLogChanged();
+        }, WATCH_SETTLE_MS);
+        timer.newFile = isNewFile;
+        this.settleTimer = timer;
+      });
+      this.dirWatcher.on('error', (e) => {
+        console.warn('WatcherV4 watch error, relying on the 30 s refresh:', e.message);
+        this.closeWatcher();
+      });
+    } catch (e) {
+      console.warn('WatcherV4 could not watch the log folder, relying on the 30 s refresh:', e.message);
     }
+  }
+
+  closeWatcher() {
+    if (this.dirWatcher) {
+      try {
+        this.dirWatcher.close();
+      } catch (_) {}
+      this.dirWatcher = null;
+    }
+    if (this.settleTimer) {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = null;
+    }
+  }
+
+  stop() {
+    this.closeWatcher();
     this.synapseV4LogPath = null;
     if (this.retryTimeout) {
       clearTimeout(this.retryTimeout);
@@ -100,7 +150,25 @@ class WatcherV4 extends WatchProcess {
     await this.onLogChanged(true);
   }
 
+  /** Reads never overlap: a change that arrives mid-read triggers one more read afterwards. */
   async onLogChanged(forceRefresh = false) {
+    if (this.reading) {
+      this.readPending = true;
+      return;
+    }
+    this.reading = true;
+    try {
+      await this.readLog(forceRefresh);
+    } finally {
+      this.reading = false;
+    }
+    if (this.readPending) {
+      this.readPending = false;
+      await this.onLogChanged();
+    }
+  }
+
+  async readLog(forceRefresh) {
     if (!this.synapseV4LogPath) return;
     try {
       // Newest log first; right after Synapse rotates its logs the newest file has no
