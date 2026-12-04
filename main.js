@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, screen, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, nativeImage, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
@@ -10,14 +10,10 @@ if (!app.isPackaged) {
   app.setPath('userData', path.join(app.getAppPath(), '.electron-userdata'));
 }
 
-// Only one copy may run: a second launch just brings the existing widget back
-// (otherwise every launch adds another full set of tray icons).
+// Only one copy may run (otherwise every launch adds another full set of tray icons).
 if (!app.requestSingleInstanceLock()) {
   app.exit(0);
 }
-
-/** Added to the login item so a Windows-startup launch can honour "Start hidden". */
-const START_HIDDEN_ARG = '--start-hidden';
 
 /**
  * Path of the .exe the user actually launched. The portable build unpacks itself to a temp folder
@@ -26,82 +22,17 @@ const START_HIDDEN_ARG = '--start-hidden';
  */
 const LAUNCHER_PATH = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
 
-let mainWindow = null;
-let windowResizeSession = null;
-
-/** Default / design size (also used for 50% minimum math). */
-const DEFAULT_WINDOW_WIDTH = 440;
-const DEFAULT_WINDOW_HEIGHT = 170;
-const MIN_WINDOW_WIDTH = Math.round(DEFAULT_WINDOW_WIDTH * 0.5);
-/** Smallest height that still fits the compact rings layout. */
-const MIN_WINDOW_HEIGHT = 146;
-
-const RESIZE_MAX_W = 2400;
-const RESIZE_MAX_H = 1800;
-
-function getResizeMinimums() {
-  return { w: MIN_WINDOW_WIDTH, h: MIN_WINDOW_HEIGHT };
-}
-
-function applyWindowMinimumConstraints() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const minW = MIN_WINDOW_WIDTH;
-  const minH = MIN_WINDOW_HEIGHT;
-  mainWindow.setMinimumSize(minW, minH);
-  const b = mainWindow.getBounds();
-  let { x, y, width, height } = b;
-  let changed = false;
-  if (width < minW) {
-    width = minW;
-    changed = true;
-  }
-  if (height < minH) {
-    height = minH;
-    changed = true;
-  }
-  if (changed) mainWindow.setBounds({ x, y, width, height }, false);
-}
-
-function computeResizedBounds(orig, edge, dx, dy) {
-  const { w: RESIZE_MIN_W, h: RESIZE_MIN_H } = getResizeMinimums();
-  let x = orig.x;
-  let y = orig.y;
-  let width = orig.width;
-  let height = orig.height;
-  const e = String(edge || '');
-
-  if (e.includes('n')) {
-    let newH = orig.height - dy;
-    newH = Math.min(RESIZE_MAX_H, Math.max(RESIZE_MIN_H, newH));
-    y = orig.y + orig.height - newH;
-    height = newH;
-  }
-  if (e.includes('s')) {
-    height = Math.min(RESIZE_MAX_H, Math.max(RESIZE_MIN_H, orig.height + dy));
-  }
-  if (e.includes('w')) {
-    let newW = orig.width - dx;
-    newW = Math.min(RESIZE_MAX_W, Math.max(RESIZE_MIN_W, newW));
-    x = orig.x + orig.width - newW;
-    width = newW;
-  }
-  if (e.includes('e')) {
-    width = Math.min(RESIZE_MAX_W, Math.max(RESIZE_MIN_W, orig.width + dx));
-  }
-
-  return { x, y, width, height };
-}
+/**
+ * The app has no visible window. This hidden one only runs renderer.js, which picks the devices
+ * and draws their tray icons on a canvas.
+ */
+let iconWindow = null;
+/** App icon, shown only while there are no device icons, so the menu can always be reached. */
+let appTray = null;
 let razerWatcher = null;
-let tray = null;
 let isQuitting = false;
 let devicesPushTimer = null;
-let alwaysOnTopPollTimer = null;
-let pointerPollTimer = null;
-let pointerInside = false;
 const DEVICES_POLL_MS = 30 * 1000;
-const ALWAYS_ON_TOP_REAPPLY_MS = 2500;
-/** How often to check whether the cursor is over the widget (drives the hover-only buttons). */
-const POINTER_POLL_MS = 120;
 const SETTINGS_PATH = path.join(app.getPath('userData'), 'settings.json');
 
 function loadSettings() {
@@ -123,15 +54,11 @@ function loadSettings() {
 function defaultSettings() {
   return {
     openAtLogin: true,
-    alwaysOnTop: true,
     deviceVisibility: { headphones: true, keyboard: true, mouse: true },
     /** Per-device icon choice or "hidden", keyed by lowercase device name (absent = auto-detect). */
     deviceOverrides: {},
-    deviceTrayIcons: true,
-    startHidden: false,
-    /** 'default' (dark card), 'glass-light' or 'glass-dark' (see-through acrylic, white or dark tint). */
-    background: 'default',
-    windowBounds: null,
+    /** Darker colours and a light outline, for a light taskbar. */
+    lightTaskbarColors: false,
   };
 }
 
@@ -152,104 +79,33 @@ function saveSettings(settings) {
 function applyOpenAtLogin(enabled) {
   try {
     if (app.isPackaged) {
-      app.setLoginItemSettings({ openAtLogin: !!enabled, path: LAUNCHER_PATH, args: [START_HIDDEN_ARG] });
+      app.setLoginItemSettings({ openAtLogin: !!enabled, path: LAUNCHER_PATH });
     } else {
-      app.setLoginItemSettings({
-        openAtLogin: !!enabled,
-        path: process.execPath,
-        args: [app.getAppPath(), START_HIDDEN_ARG],
-      });
+      app.setLoginItemSettings({ openAtLogin: !!enabled, path: process.execPath, args: [app.getAppPath()] });
     }
   } catch (e) {
     console.warn('applyOpenAtLogin:', e.message);
   }
 }
 
-/** Windows Z-order levels (Electron): higher tiers beat games/fullscreen better; fallback if one fails. */
-const WIN32_ALWAYS_ON_TOP_LEVELS = ['screen-saver', 'pop-up-menu', 'floating'];
-
-function applyAlwaysOnTopWin32(enabled) {
-  if (!enabled) {
-    mainWindow.setAlwaysOnTop(false);
-    return;
-  }
-  for (const level of WIN32_ALWAYS_ON_TOP_LEVELS) {
-    try {
-      mainWindow.setAlwaysOnTop(true, level);
-      return;
-    } catch (_) {}
-  }
+function sendToRenderer(channel, payload) {
+  if (!iconWindow || iconWindow.isDestroyed()) return;
   try {
-    mainWindow.setAlwaysOnTop(true);
+    const wc = iconWindow.webContents;
+    if (!wc.isDestroyed()) wc.send(channel, payload);
   } catch (e) {
-    console.warn('applyAlwaysOnTopWin32:', e.message);
+    console.warn(`sendToRenderer(${channel}):`, e.message);
   }
-}
-
-function applyAlwaysOnTopToMainWindow() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const on = !!loadSettings().alwaysOnTop;
-  try {
-    if (process.platform === 'win32') {
-      applyAlwaysOnTopWin32(on);
-    } else {
-      mainWindow.setAlwaysOnTop(on);
-    }
-  } catch (e) {
-    console.warn('applyAlwaysOnTopToMainWindow:', e.message);
-  }
-}
-
-/** Minimum visible overlap (px) with a display's work area for saved bounds to count as on-screen. */
-const MIN_VISIBLE_OVERLAP = 60;
-
-function isBoundsVisible(b) {
-  return screen.getAllDisplays().some(({ workArea: wa }) => {
-    const ox = Math.min(b.x + b.width, wa.x + wa.width) - Math.max(b.x, wa.x);
-    const oy = Math.min(b.y + b.height, wa.y + wa.height) - Math.max(b.y, wa.y);
-    // Top edge must be inside the display too, so the drag region stays reachable.
-    return ox >= MIN_VISIBLE_OVERLAP && oy >= MIN_VISIBLE_OVERLAP && b.y >= wa.y;
-  });
-}
-
-/** Returns bounds moved onto the nearest display if they are off-screen (e.g. monitor unplugged or rearranged). */
-function fitBoundsToScreen(b) {
-  if (isBoundsVisible(b)) return b;
-  const wa = screen.getDisplayMatching(b).workArea;
-  const width = Math.min(b.width, wa.width);
-  const height = Math.min(b.height, wa.height);
-  const x = Math.min(Math.max(b.x, wa.x), wa.x + wa.width - width);
-  const y = Math.min(Math.max(b.y, wa.y), wa.y + wa.height - height);
-  return { x, y, width, height };
-}
-
-function ensureMainWindowOnScreen() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const b = mainWindow.getBounds();
-  const fitted = fitBoundsToScreen(b);
-  if (fitted !== b) mainWindow.setBounds(fitted, false);
-}
-
-function showWidgetWithoutStealingFocus() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  ensureMainWindowOnScreen();
-  if (typeof mainWindow.showInactive === 'function') mainWindow.showInactive();
-  else mainWindow.show();
-  applyAlwaysOnTopToMainWindow();
 }
 
 function pushDevicesToRenderer() {
   if (isQuitting || !razerWatcher) return;
   updateSynapseStatus();
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  try {
-    const wc = mainWindow.webContents;
-    if (wc.isDestroyed()) return;
-    wc.send('devices-update', razerWatcher.listDevices());
-    wc.send('synapse-status', getSynapseStatus());
-  } catch (e) {
-    console.warn('pushDevicesToRenderer:', e.message);
-  }
+  sendToRenderer('devices-update', razerWatcher.listDevices());
+}
+
+function pushSettingsToRenderer() {
+  sendToRenderer('settings-update', loadSettings());
 }
 
 /**
@@ -267,13 +123,8 @@ const SYNAPSE_LAUNCHER_PATH = path.join(
 let watcherStartedAt = 0;
 let synapseNoData = false;
 let synapseNotification = null;
-/** The warning (banner + toast) is shown at most once per launch, so a flaky Synapse can't spam it. */
+/** The notification is shown at most once per launch, so a flaky Synapse can't spam it. */
 let synapseWarnedThisLaunch = false;
-let synapseWarningActive = false;
-
-function getSynapseStatus() {
-  return { noData: synapseWarningActive };
-}
 
 function updateSynapseStatus() {
   if (isQuitting || !razerWatcher || !watcherStartedAt) return;
@@ -283,22 +134,15 @@ function updateSynapseStatus() {
   synapseNoData = noData;
   if (noData && !synapseWarnedThisLaunch) {
     synapseWarnedThisLaunch = true;
-    synapseWarningActive = true;
     showSynapseNoDataNotification();
-  } else if (!noData) {
-    // Once data is back the warning is over for this launch; a later dropout only shows in the tray tooltip.
-    synapseWarningActive = false;
-    if (synapseNotification) {
-      synapseNotification.close();
-      synapseNotification = null;
-    }
+  } else if (!noData && synapseNotification) {
+    synapseNotification.close();
+    synapseNotification = null;
   }
-  if (tray) {
-    tray.setToolTip(noData ? 'Razer Battery Widget — no data from Synapse (open Synapse)' : 'Razer Battery Widget');
-  }
+  if (appTray) appTray.setToolTip(appTrayTooltip());
 }
 
-/** Windows toast, so the problem is noticed even with the widget hidden; clicking it opens Synapse. */
+/** Windows toast, so the problem is noticed; clicking it opens Synapse. */
 function showSynapseNoDataNotification() {
   if (!Notification.isSupported()) return;
   try {
@@ -330,9 +174,6 @@ function openSynapse() {
   return true;
 }
 
-/** Last time the widget moved; Z-order re-apply waits until a drag is over. */
-let lastWindowMoveAt = 0;
-
 async function tickDevicesFromMain() {
   if (!razerWatcher || isQuitting) return;
   try {
@@ -343,141 +184,31 @@ async function tickDevicesFromMain() {
   pushDevicesToRenderer();
 }
 
-/**
- * Tell the renderer when the cursor enters or leaves the widget. Windows sends no mouse events
- * from the frameless window's drag region, so CSS :hover can't see the pointer there.
- */
-function pushPointerInside() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  let inside = false;
-  if (mainWindow.isVisible()) {
-    const p = screen.getCursorScreenPoint();
-    const b = mainWindow.getBounds();
-    inside = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
-  }
-  if (inside === pointerInside) return;
-  pointerInside = inside;
-  mainWindow.webContents.send('pointer-inside', inside);
-}
-
-function hideWidget() {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
-}
-
-/**
- * Create the widget window (or show it if it already exists). With `{ show: false }` the window
- * is still created, just hidden, because its renderer draws the taskbar battery icons.
- */
-function createWindow({ show = true } = {}) {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    if (show) showWidgetWithoutStealingFocus();
-    return;
-  }
-
-  const settingsForWin = loadSettings();
-  const winAlwaysOnTop = !!settingsForWin.alwaysOnTop;
-  const wb = settingsForWin.windowBounds;
-  const minW0 = MIN_WINDOW_WIDTH;
-  const minH0 = MIN_WINDOW_HEIGHT;
-  let winW = DEFAULT_WINDOW_WIDTH;
-  let winH = DEFAULT_WINDOW_HEIGHT;
-  let winX;
-  let winY;
-  if (wb && typeof wb.width === 'number' && typeof wb.height === 'number') {
-    winW = Math.max(minW0, Math.min(2000, Math.round(wb.width)));
-    winH = Math.max(minH0, Math.min(1600, Math.round(wb.height)));
-    if (typeof wb.x === 'number' && typeof wb.y === 'number') {
-      const fitted = fitBoundsToScreen({ x: Math.round(wb.x), y: Math.round(wb.y), width: winW, height: winH });
-      winX = fitted.x;
-      winY = fitted.y;
-    }
-  }
-  mainWindow = new BrowserWindow({
-    width: winW,
-    height: winH,
-    x: winX,
-    y: winY,
-    minWidth: minW0,
-    minHeight: minH0,
-    frame: false,
-    transparent: true,
-    resizable: true,
+function createIconWindow() {
+  iconWindow = new BrowserWindow({
+    width: 64,
+    height: 64,
     show: false,
     skipTaskbar: true,
-    alwaysOnTop: winAlwaysOnTop,
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      // The window is never shown; keep its timers and canvas running at full speed anyway.
+      backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.js'),
     },
   });
-
-  mainWindow.once('ready-to-show', () => {
-    if (!show || !mainWindow || mainWindow.isDestroyed()) return;
-    showWidgetWithoutStealingFocus();
-  });
-  mainWindow.on('show', () => {
-    applyAlwaysOnTopToMainWindow();
-    applyWindowMinimumConstraints();
-    updateTrayMenu();
-  });
-  mainWindow.on('hide', () => updateTrayMenu());
-  mainWindow.webContents.once('did-finish-load', () => {
+  iconWindow.webContents.once('did-finish-load', () => {
+    pushSettingsToRenderer();
     pushDevicesToRenderer();
-    applyBackgroundMaterial();
-    applyAlwaysOnTopToMainWindow();
-    applyWindowMinimumConstraints();
   });
-  mainWindow.loadFile('index.html');
-  mainWindow.setIgnoreMouseEvents(false);
-
-  // Right-click on the drag region never reaches the page (it's treated as window caption),
-  // so catch it here and let the renderer open the in-app context menu at the cursor.
-  mainWindow.on('system-context-menu', (event) => {
-    event.preventDefault();
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    const cursor = screen.getCursorScreenPoint();
-    const b = mainWindow.getBounds();
-    mainWindow.focus();
-    try {
-      mainWindow.webContents.send('open-context-menu-at', { x: cursor.x - b.x, y: cursor.y - b.y });
-    } catch (_) {}
-  });
-
-  mainWindow.on('close', (e) => {
-    if (!isQuitting) {
-      e.preventDefault();
-      mainWindow.hide();
-    }
-  });
-
-  let boundsSaveTimer = null;
-  function scheduleSaveWindowBounds() {
-    if (!mainWindow || mainWindow.isDestroyed()) return;
-    clearTimeout(boundsSaveTimer);
-    boundsSaveTimer = setTimeout(() => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      const b = mainWindow.getBounds();
-      const s = loadSettings();
-      saveSettings({
-        ...s,
-        windowBounds: { width: b.width, height: b.height, x: b.x, y: b.y },
-      });
-    }, 450);
-  }
-  mainWindow.on('resize', scheduleSaveWindowBounds);
-  mainWindow.on('move', () => {
-    lastWindowMoveAt = Date.now();
-    scheduleSaveWindowBounds();
-  });
-
-  applyWindowMinimumConstraints();
+  iconWindow.loadFile('index.html');
 }
 
 /**
  * Stable per-icon GUID so Windows remembers each icon's "show in taskbar" choice across restarts.
- * Unsigned apps have their GUIDs tied to the exe path, so the path is hashed in: dev and installed
- * builds (or a moved install) get their own GUIDs instead of failing to register the icon.
+ * Unsigned apps have their GUIDs tied to the exe path, so the path is hashed in: dev and portable
+ * builds (or a moved .exe) get their own GUIDs instead of failing to register the icon.
  */
 function trayGuid(slot) {
   const h = crypto.createHash('sha1').update(`${LAUNCHER_PATH.toLowerCase()}|${slot}`).digest('hex');
@@ -485,43 +216,43 @@ function trayGuid(slot) {
 }
 
 function createTrayIcon(image, slot) {
-  if (process.platform !== 'win32') return new Tray(image);
-  try {
-    return new Tray(image, trayGuid(slot));
-  } catch (e) {
-    console.warn(`Tray GUID for ${slot} rejected, falling back:`, e.message);
-    return new Tray(image);
-  }
-}
-
-function createTray() {
-  const iconPath = path.join(__dirname, 'assets', 'tray-icon.png');
-  let icon = null;
-  try {
-    const buf = fs.readFileSync(iconPath);
-    if (buf && buf.length > 0) {
-      icon = nativeImage.createFromBuffer(buf);
-      if (!icon.isEmpty() && process.platform === 'win32') {
-        icon = icon.resize({ width: 16, height: 16 });
-      }
+  let t;
+  if (process.platform !== 'win32') {
+    t = new Tray(image);
+  } else {
+    try {
+      t = new Tray(image, trayGuid(slot));
+    } catch (e) {
+      console.warn(`Tray GUID for ${slot} rejected, falling back:`, e.message);
+      t = new Tray(image);
     }
-  } catch (_) {}
-  if (!icon || icon.isEmpty()) icon = nativeImage.createEmpty();
-  tray = createTrayIcon(icon, 'main');
-  tray.setToolTip('Razer Battery Widget');
-  tray.on('double-click', () => createWindow());
-  updateTrayMenu();
+  }
+  // There is no window to open, so a left click shows the menu too.
+  t.on('click', () => t.popUpContextMenu());
+  return t;
 }
 
-function pushSettingsToRenderer() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+function appTrayTooltip() {
+  return synapseNoData
+    ? 'Razer Battery Widget — no data from Synapse (open Synapse)'
+    : 'Razer Battery Widget — waiting for devices';
+}
+
+function showAppTray() {
+  if (appTray) return;
+  let icon = nativeImage.createFromPath(path.join(__dirname, 'assets', 'tray-icon.png'));
+  if (!icon.isEmpty() && process.platform === 'win32') icon = icon.resize({ width: 16, height: 16 });
+  appTray = createTrayIcon(icon, 'main');
+  appTray.setToolTip(appTrayTooltip());
+  appTray.setContextMenu(Menu.buildFromTemplate(sharedMenuItems(appTray)));
+}
+
+function hideAppTray() {
+  if (!appTray) return;
   try {
-    const wc = mainWindow.webContents;
-    if (wc.isDestroyed()) return;
-    wc.send('settings-update', loadSettings());
-  } catch (e) {
-    console.warn('pushSettingsToRenderer:', e.message);
-  }
+    appTray.destroy();
+  } catch (_) {}
+  appTray = null;
 }
 
 const DEVICE_SLOT_TYPES = [
@@ -530,28 +261,119 @@ const DEVICE_SLOT_TYPES = [
   { key: 'mouse', label: 'Mouse' },
 ];
 
+/** Every icon a device can be shown with, in menu order. */
+const DEVICE_ICON_TYPES = [
+  ...DEVICE_SLOT_TYPES,
+  { key: 'speaker', label: 'Speaker' },
+  { key: 'controller', label: 'Controller' },
+  { key: 'other', label: 'Other device' },
+];
+
 function setDeviceTypeVisible(typeKey, visible) {
   const settings = loadSettings();
   settings.deviceVisibility = { ...settings.deviceVisibility, [typeKey]: !!visible };
   saveSettings(settings);
-  updateTrayMenu();
   pushSettingsToRenderer();
-  return settings;
 }
 
-const DEVICE_OVERRIDE_VALUES = ['headphones', 'keyboard', 'mouse', 'speaker', 'controller', 'other', 'hidden'];
+const DEVICE_OVERRIDE_VALUES = [...DEVICE_ICON_TYPES.map((t) => t.key), 'hidden'];
 
 function setDeviceOverride(name, value) {
   const key = String(name || '').trim().toLowerCase().slice(0, 200);
+  if (!key) return;
   const settings = loadSettings();
-  if (!key) return settings;
   const overrides = { ...settings.deviceOverrides };
   if (DEVICE_OVERRIDE_VALUES.includes(value)) overrides[key] = value;
   else delete overrides[key];
   settings.deviceOverrides = overrides;
   saveSettings(settings);
   pushSettingsToRenderer();
-  return settings;
+  // A hidden device's icon disappears; rebuild menus so "Hidden devices" lists it right away.
+  if (appTray) appTray.setContextMenu(Menu.buildFromTemplate(sharedMenuItems(appTray)));
+}
+
+
+/** Native menus always close on click; reopen right away so toggling several devices is quick. */
+function reopenMenu(t) {
+  setTimeout(() => {
+    if (isQuitting || !t || t.isDestroyed()) return;
+    try {
+      t.popUpContextMenu();
+    } catch (_) {}
+  }, 0);
+}
+
+/** Menu items every tray icon shares: device slots, hidden devices, refresh, startup, quit. */
+function sharedMenuItems(t) {
+  const settings = loadSettings();
+  const vis = settings.deviceVisibility || {};
+  const hidden = Object.keys(settings.deviceOverrides).filter((k) => settings.deviceOverrides[k] === 'hidden');
+  return [
+    { label: 'Devices', enabled: false },
+    ...DEVICE_SLOT_TYPES.map(({ key, label }) => ({
+      label,
+      type: 'checkbox',
+      checked: vis[key] !== false,
+      click: (item) => {
+        setDeviceTypeVisible(key, item.checked);
+        reopenMenu(t);
+      },
+    })),
+    ...(hidden.length
+      ? [
+          {
+            label: 'Hidden devices',
+            submenu: hidden.map((name) => ({ label: `Show ${name}`, click: () => setDeviceOverride(name, null) })),
+          },
+        ]
+      : []),
+    { type: 'separator' },
+    {
+      label: 'Light taskbar colors',
+      type: 'checkbox',
+      checked: !!settings.lightTaskbarColors,
+      click: (item) => {
+        saveSettings({ ...loadSettings(), lightTaskbarColors: item.checked });
+        pushSettingsToRenderer(); // the renderer redraws every icon
+      },
+    },
+    { type: 'separator' },
+    { label: 'Refresh now', click: () => tickDevicesFromMain() },
+    {
+      label: 'Start with Windows',
+      type: 'checkbox',
+      checked: settings.openAtLogin,
+      click: (item) => {
+        saveSettings({ ...loadSettings(), openAtLogin: item.checked });
+        applyOpenAtLogin(item.checked);
+      },
+    },
+    { type: 'separator' },
+    { label: 'Quit', click: () => app.quit() },
+  ];
+}
+
+/** A device icon's menu: the device itself (name, Show as, Hide), then the shared items. */
+function deviceMenu(t, it) {
+  const name = String(it.name || 'Device');
+  return Menu.buildFromTemplate([
+    { label: `${name} — ${it.pct}%${it.charging ? ' (charging)' : ''}`, enabled: false },
+    {
+      label: 'Show as',
+      submenu: [
+        { label: 'Auto-detect', type: 'radio', checked: !it.override, click: () => setDeviceOverride(name, null) },
+        ...DEVICE_ICON_TYPES.map(({ key, label }) => ({
+          label,
+          type: 'radio',
+          checked: it.override === key,
+          click: () => setDeviceOverride(name, key),
+        })),
+      ],
+    },
+    { label: 'Hide this device', click: () => setDeviceOverride(name, 'hidden') },
+    { type: 'separator' },
+    ...sharedMenuItems(t),
+  ]);
 }
 
 /** Per-device taskbar battery icons (rendered as canvas PNGs by the renderer). */
@@ -566,275 +388,39 @@ function destroyDeviceTrays() {
   deviceTrays.clear();
 }
 
-function setTrayIconsEnabled(enabled) {
-  const settings = loadSettings();
-  settings.deviceTrayIcons = !!enabled;
-  saveSettings(settings);
-  if (!settings.deviceTrayIcons) destroyDeviceTrays();
-  updateTrayMenu();
-  // Re-render in the widget re-sends fresh icons when turning back on.
-  pushSettingsToRenderer();
-}
-
-function setStartHidden(enabled) {
-  const settings = loadSettings();
-  settings.startHidden = !!enabled;
-  saveSettings(settings);
-  updateTrayMenu();
-}
-
-/** Native menus always close on click; reopen right away so toggling several devices is quick. */
-function reopenTrayMenu() {
-  if (!tray) return;
-  setTimeout(() => {
-    if (!tray || isQuitting) return;
-    try {
-      tray.popUpContextMenu();
-    } catch (_) {}
-  }, 0);
-}
-
-const BACKGROUNDS = [
-  { key: 'default', label: 'Default' },
-  { key: 'glass-light', label: 'Light glass' },
-  { key: 'glass-dark', label: 'Dark glass' },
+/** Tray slot size (px) for each display scale; the renderer draws an icon for each one. */
+const TRAY_ICON_SCALES = [
+  [16, 1.0],
+  [24, 1.5],
+  [32, 2.0],
 ];
 
-function backgroundOf(settings) {
-  return BACKGROUNDS.some((b) => b.key === settings.background) ? settings.background : 'default';
+/** One image holding the 16/24/32 px drawings; Windows picks the one for the display's scale. */
+function trayImageFromIcons(icons) {
+  const image = nativeImage.createEmpty();
+  for (const [px, scaleFactor] of TRAY_ICON_SCALES) {
+    const dataURL = icons && icons[px];
+    if (typeof dataURL !== 'string') return nativeImage.createEmpty();
+    image.addRepresentation({ scaleFactor, width: px, height: px, dataURL });
+  }
+  return image;
 }
 
-/**
- * For the glass backgrounds, Windows 11 22H2+ draws an acrylic (blurred desktop) backdrop behind
- * the page and the CSS adds the white or dark tint. Elsewhere the call is missing or ignored and
- * the widget falls back to the tint only.
- */
-function applyBackgroundMaterial() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (process.platform !== 'win32' || typeof mainWindow.setBackgroundMaterial !== 'function') return;
-  try {
-    mainWindow.setBackgroundMaterial(backgroundOf(loadSettings()) === 'default' ? 'none' : 'acrylic');
-  } catch (e) {
-    console.warn('applyBackgroundMaterial:', e.message);
-  }
-}
-
-function setBackground(value) {
-  const settings = loadSettings();
-  settings.background = backgroundOf({ background: value });
-  saveSettings(settings);
-  applyBackgroundMaterial();
-  updateTrayMenu();
-  pushSettingsToRenderer();
-}
-
-function updateTrayMenu() {
-  if (!tray) return;
-  const settings = loadSettings();
-  const vis = settings.deviceVisibility || {};
-  const widgetVisible = !!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible());
-  const menu = Menu.buildFromTemplate([
-    widgetVisible
-      ? { label: 'Hide Widget', type: 'normal', click: () => hideWidget() }
-      : { label: 'Show Widget', type: 'normal', click: () => createWindow() },
-    { type: 'separator' },
-    { label: 'Devices', enabled: false },
-    ...DEVICE_SLOT_TYPES.map(({ key, label }) => ({
-      label,
-      type: 'checkbox',
-      checked: vis[key] !== false,
-      click: (item) => {
-        setDeviceTypeVisible(key, item.checked);
-        reopenTrayMenu();
-      },
-    })),
-    { type: 'separator' },
-    { label: 'Style', enabled: false },
-    ...BACKGROUNDS.map(({ key, label }) => ({
-      label,
-      type: 'radio',
-      checked: backgroundOf(settings) === key,
-      click: () => setBackground(key),
-    })),
-    { type: 'separator' },
-    {
-      label: 'Always on top',
-      type: 'checkbox',
-      checked: !!settings.alwaysOnTop,
-      click: (item) => {
-        const next = { ...loadSettings(), alwaysOnTop: item.checked };
-        saveSettings(next);
-        applyAlwaysOnTopToMainWindow();
-      },
-    },
-    {
-      label: 'Start with Windows',
-      type: 'checkbox',
-      checked: settings.openAtLogin,
-      click: (item) => {
-        const next = { ...loadSettings(), openAtLogin: item.checked };
-        saveSettings(next);
-        applyOpenAtLogin(next.openAtLogin);
-      },
-    },
-    {
-      label: 'Start hidden (taskbar icons only)',
-      type: 'checkbox',
-      checked: !!settings.startHidden,
-      click: (item) => setStartHidden(item.checked),
-    },
-    {
-      label: 'Battery icons in taskbar',
-      type: 'checkbox',
-      checked: settings.deviceTrayIcons !== false,
-      click: (item) => setTrayIconsEnabled(item.checked),
-    },
-    { type: 'separator' },
-    { label: 'Quit', type: 'normal', click: () => { isQuitting = true; app.quit(); } },
-  ]);
-  tray.setContextMenu(menu);
-  for (const t of deviceTrays.values()) {
-    try {
-      t.setContextMenu(menu);
-    } catch (_) {}
-  }
-}
-
-app.on('second-instance', () => createWindow());
-
-app.whenReady().then(() => {
-  const settings = loadSettings();
-  applyOpenAtLogin(settings.openAtLogin);
-  // Hidden start only applies to the Windows-startup launch; opening the app by hand always shows it.
-  const startHidden = !!settings.startHidden && process.argv.includes(START_HIDDEN_ARG);
-
-  screen.on('display-removed', ensureMainWindowOnScreen);
-  screen.on('display-metrics-changed', ensureMainWindowOnScreen);
-
-  if (process.platform === 'win32') app.setAppUserModelId('com.razer.batterywidget');
-
-  razerWatcher = new RazerWatcher(() => pushDevicesToRenderer());
-  razerWatcher.initialize();
-  razerWatcher.start();
-  watcherStartedAt = Date.now();
-  setTimeout(pushDevicesToRenderer, SYNAPSE_NO_DATA_GRACE_MS + 500);
-  // Extra reads at startup so headsets appear sooner (Synapse often logs them late)
-  [400, 1500, 3000, 8000, 15000, 30000].forEach((ms) => {
-    setTimeout(async () => {
-      if (!razerWatcher || isQuitting) return;
-      try {
-        await razerWatcher.refresh();
-      } catch (_) {}
-      pushDevicesToRenderer();
-    }, ms);
-  });
-
-  devicesPushTimer = setInterval(tickDevicesFromMain, DEVICES_POLL_MS);
-  setTimeout(tickDevicesFromMain, 2500);
-
-  createTray();
-  createWindow({ show: !startHidden });
-
-  alwaysOnTopPollTimer = setInterval(() => {
-    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
-    if (!loadSettings().alwaysOnTop) return;
-    // Changing Z-order mid-drag makes the window hitch; it is re-applied once the drag stops.
-    if (Date.now() - lastWindowMoveAt < 1000) return;
-    applyAlwaysOnTopToMainWindow();
-  }, ALWAYS_ON_TOP_REAPPLY_MS);
-
-  pointerPollTimer = setInterval(pushPointerInside, POINTER_POLL_MS);
-});
-
-app.on('window-all-closed', (e) => {
-  if (!isQuitting) {
-    e.preventDefault();
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.hide();
-  }
-});
-
-app.on('activate', () => {
-  createWindow();
-});
-
-app.on('before-quit', () => {
-  isQuitting = true;
-  if (devicesPushTimer) {
-    clearInterval(devicesPushTimer);
-    devicesPushTimer = null;
-  }
-  if (alwaysOnTopPollTimer) {
-    clearInterval(alwaysOnTopPollTimer);
-    alwaysOnTopPollTimer = null;
-  }
-  if (pointerPollTimer) {
-    clearInterval(pointerPollTimer);
-    pointerPollTimer = null;
-  }
-  destroyDeviceTrays();
-  if (tray) try { tray.destroy(); tray = null; } catch (_) {}
-  if (razerWatcher) razerWatcher.stop();
-  razerWatcher = null;
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
-  mainWindow = null;
-});
-
-ipcMain.handle('get-devices', () => (razerWatcher ? razerWatcher.listDevices() : []));
-ipcMain.handle('refresh-devices', async () => {
-  if (razerWatcher) {
-    await razerWatcher.refresh();
-    pushDevicesToRenderer();
-    return razerWatcher.listDevices();
-  }
-  return [];
-});
-ipcMain.handle('get-synapse-status', () => getSynapseStatus());
-ipcMain.handle('get-settings', () => loadSettings());
-ipcMain.handle('set-open-at-login', (_, value) => {
-  const settings = loadSettings();
-  settings.openAtLogin = !!value;
-  saveSettings(settings);
-  applyOpenAtLogin(settings.openAtLogin);
-  updateTrayMenu();
-});
-ipcMain.handle('quit-app', () => {
-  isQuitting = true;
-  app.quit();
-});
-ipcMain.handle('hide-widget', () => hideWidget());
-ipcMain.handle('set-start-hidden', (_, value) => setStartHidden(value));
-ipcMain.handle('focus-widget-window', () => {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.focus();
-});
-ipcMain.handle('set-tray-icons-enabled', (_, value) => setTrayIconsEnabled(value));
-ipcMain.handle('set-tray-battery-icons', (_, list) => {
+function updateDeviceTrays(list) {
   if (isQuitting) return;
-  if (loadSettings().deviceTrayIcons === false) {
-    destroyDeviceTrays();
-    return;
-  }
   const items = Array.isArray(list) ? list : [];
   const seen = new Set();
-  let created = false;
-  for (const it of items) {
-    if (!it || !it.handle || typeof it.dataURL !== 'string') continue;
+  for (const raw of items) {
+    if (!raw || !raw.handle || !raw.icons) continue;
+    const it = { ...raw, pct: Math.max(0, Math.min(100, Math.round(Number(raw.pct) || 0))) };
     let icon;
     try {
-      const src = nativeImage.createFromDataURL(it.dataURL);
-      if (src.isEmpty()) continue;
-      if (process.platform === 'win32') {
-        // DPI-aware variants so the icon stays crisp (and as large as the tray allows) on scaled displays.
-        icon = nativeImage.createEmpty();
-        icon.addRepresentation({ scaleFactor: 1.0, buffer: src.resize({ width: 16, height: 16 }).toPNG() });
-        icon.addRepresentation({ scaleFactor: 1.5, buffer: src.resize({ width: 24, height: 24 }).toPNG() });
-        icon.addRepresentation({ scaleFactor: 2.0, buffer: src.resize({ width: 32, height: 32 }).toPNG() });
-      } else {
-        icon = src;
-      }
+      icon = trayImageFromIcons(it.icons);
+      if (icon.isEmpty()) continue;
     } catch (_) {
       continue;
     }
-    // Slot devices keep a per-type key (stable tray GUID); extra cards are keyed by device.
+    // Slot devices keep a per-type key (stable tray GUID); other devices are keyed by handle.
     const key = it.slot && DEVICE_SLOT_TYPES.some((d) => d.key === it.type) ? it.type : String(it.handle);
     seen.add(key);
     let t = deviceTrays.get(key);
@@ -844,14 +430,12 @@ ipcMain.handle('set-tray-battery-icons', (_, list) => {
       } catch (_) {
         continue;
       }
-      t.on('double-click', () => createWindow());
       deviceTrays.set(key, t);
-      created = true;
     } else {
       t.setImage(icon);
     }
-    const pct = Math.max(0, Math.min(100, Math.round(Number(it.pct) || 0)));
-    t.setToolTip(`${String(it.name || 'Device')} — ${pct}%${it.charging ? ' (charging)' : ''}`);
+    t.setToolTip(`${String(it.name || 'Device')} — ${it.pct}%${it.charging ? ' (charging)' : ''}`);
+    t.setContextMenu(deviceMenu(t, it));
   }
   for (const [key, t] of deviceTrays) {
     if (seen.has(key)) continue;
@@ -860,49 +444,54 @@ ipcMain.handle('set-tray-battery-icons', (_, list) => {
     } catch (_) {}
     deviceTrays.delete(key);
   }
-  if (created) updateTrayMenu();
-});
-ipcMain.handle('set-always-on-top', (_, value) => {
-  const settings = loadSettings();
-  settings.alwaysOnTop = !!value;
-  saveSettings(settings);
-  applyAlwaysOnTopToMainWindow();
-  updateTrayMenu();
-});
-ipcMain.handle('set-background', (_, value) => setBackground(String(value)));
-ipcMain.handle('set-device-visibility', (_, payload) => {
-  const typeKey = payload && String(payload.type);
-  if (!DEVICE_SLOT_TYPES.some((t) => t.key === typeKey)) return loadSettings();
-  return setDeviceTypeVisible(typeKey, payload.visible);
+  if (deviceTrays.size > 0) hideAppTray();
+  else showAppTray();
+  if (appTray) appTray.setContextMenu(Menu.buildFromTemplate(sharedMenuItems(appTray)));
+}
+
+/** A second launch can't open anything new, so show the existing app's menu as a sign of life. */
+app.on('second-instance', () => {
+  const t = deviceTrays.values().next().value || appTray;
+  if (t) t.popUpContextMenu();
 });
 
-ipcMain.handle('set-device-override', (_, payload) =>
-  setDeviceOverride(payload && payload.name, payload && payload.value)
-);
+app.whenReady().then(() => {
+  applyOpenAtLogin(loadSettings().openAtLogin);
+  if (process.platform === 'win32') app.setAppUserModelId('com.razer.batterywidget');
 
-ipcMain.on('window-resize-start', (event, edge) => {
-  const win = BrowserWindow.fromWebContents(event.sender);
-  if (!win || win.isDestroyed()) return;
-  windowResizeSession = {
-    win,
-    edge: String(edge || ''),
-    orig: win.getBounds(),
-    start: screen.getCursorScreenPoint(),
-  };
+  razerWatcher = new RazerWatcher(() => pushDevicesToRenderer());
+  razerWatcher.initialize();
+  razerWatcher.start();
+  watcherStartedAt = Date.now();
+  setTimeout(pushDevicesToRenderer, SYNAPSE_NO_DATA_GRACE_MS + 500);
+  // Extra reads at startup so headsets appear sooner (Synapse often logs them late)
+  [400, 1500, 3000, 8000, 15000, 30000].forEach((ms) => setTimeout(tickDevicesFromMain, ms));
+
+  devicesPushTimer = setInterval(tickDevicesFromMain, DEVICES_POLL_MS);
+
+  showAppTray();
+  createIconWindow();
 });
 
-ipcMain.on('window-resize-move', (event, point) => {
-  if (!windowResizeSession || windowResizeSession.win.isDestroyed()) return;
-  const { win, edge, orig, start } = windowResizeSession;
-  const pt =
-    point && typeof point.x === 'number' && typeof point.y === 'number'
-      ? { x: point.x, y: point.y }
-      : screen.getCursorScreenPoint();
-  const dx = pt.x - start.x;
-  const dy = pt.y - start.y;
-  win.setBounds(computeResizedBounds(orig, edge, dx, dy));
+// The hidden icon window is the only window; closing it must not quit the tray app.
+app.on('window-all-closed', (e) => {
+  if (!isQuitting) e.preventDefault();
 });
 
-ipcMain.on('window-resize-end', () => {
-  windowResizeSession = null;
+app.on('before-quit', () => {
+  isQuitting = true;
+  if (devicesPushTimer) {
+    clearInterval(devicesPushTimer);
+    devicesPushTimer = null;
+  }
+  destroyDeviceTrays();
+  hideAppTray();
+  if (razerWatcher) razerWatcher.stop();
+  razerWatcher = null;
+  if (iconWindow && !iconWindow.isDestroyed()) iconWindow.destroy();
+  iconWindow = null;
 });
+
+ipcMain.handle('get-devices', () => (razerWatcher ? razerWatcher.listDevices() : []));
+ipcMain.handle('get-settings', () => loadSettings());
+ipcMain.handle('set-tray-battery-icons', (_, list) => updateDeviceTrays(list));

@@ -1,5 +1,20 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Tray icons only** — the desktop widget is gone; each device shows in the taskbar tray as its symbol inside a ring that fills with the charge (green, yellow-green at 40%, red at 20%, ⚡ when charging).
+- **Everything moved into the tray menu** — click or right-click a device icon for **Show as**, **Hide this device**, the device toggles, **Hidden devices**, **Refresh now**, **Start with Windows** and **Quit**.
+- **Pixel-exact tray icons** — each icon is drawn natively at 16, 24 and 32 px, and Windows uses the one for the display scale (100%, 150%, 200%), so lines stay sharp instead of being shrunk from a larger drawing.
+- **Light taskbar colors** — a menu toggle for darker colours with a light outline, so the icons stay readable on a light taskbar.
+- **App icon only when needed** — the green app icon shows only while there are no device icons, so the menu can always be reached.
+- **Battery icon for the .exe** — drawn by `scripts/create-tray-icon.js`, which also redraws the tray app icon.
+
+### Removed
+
+- **Widget window and its settings** — styles (glass backgrounds), always on top, start hidden, the window size and position, and the **Battery icons in taskbar** toggle.
+
 ## [1.8.0] — 2026-12-04
 
 ### Added

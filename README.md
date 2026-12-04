@@ -1,31 +1,21 @@
 # Razer Battery Widget
 
-A small Windows desktop widget that shows the battery level and charging state of your Razer wireless devices in one place.
-
-<img width="439" height="265" alt="image" src="https://github.com/user-attachments/assets/eb03ec38-da64-43fe-8d12-d8c1872e3a83" />
+Battery level and charging state of your Razer wireless devices, right in the Windows taskbar: one tray icon per device.
 
 ## Download
 
-Get **RazerBatteryWidget-x.x.x-portable.exe** from the [latest release](https://github.com/io-magestix/razer-battery-widget-mx/releases/latest) and run it. There is nothing to install: keep the file wherever you like. The widget appears on the desktop and an icon in the system tray.
+Get **RazerBatteryWidget-x.x.x-portable.exe** from the [latest release](https://github.com/io-magestix/razer-battery-widget-mx/releases/latest) and run it. There is nothing to install: keep the file wherever you like. Each device gets its own icon in the system tray.
 
 The .exe is not code-signed, so Windows SmartScreen may warn on first launch (**More info → Run anyway**). Each start takes a few seconds while the file unpacks itself.
 
 **Requires** Windows 10 or 11 and [Razer Synapse 3](https://www.razer.com/synapse-3) or [Synapse 4](https://www.razer.com/synapse) running in the background. Battery data is read from Synapse's logs, so no drivers or admin rights are needed.
 
-## Features
+## Tray icons
 
-- **Battery rings** for each device. The ring, icon and percentage turn yellow-green at 40% and red at 20%; ⚡ marks a charging device.
-- **Fits any size.** Devices share the widget evenly and arrange themselves in a row, a column or a grid, scaling with the window.
-- **Three styles:** Default (dark card), Light glass and Dark glass (see-through, with acrylic blur on Windows 11).
-- **Tray icons** with each device's battery number, optional.
-- **Warning** when Synapse sends no data, which usually means it is waiting for an update.
-
-## Usage
-
-- **Move:** drag the widget's background. **Resize:** drag an edge or corner (minimum 220×146). Size and position are remembered.
-- **Refresh / hide:** hover over the widget to show ↻ and – in the top-right corner. A hidden widget comes back with a double-click on a tray icon.
-- **Settings:** right-click a tray icon or the widget's background for device slots, **Style**, **Always on top**, **Start with Windows**, **Start hidden** and **Battery icons in taskbar**.
-- **Per device:** right-click a device for **Show as** (change its icon) or **Hide this device**. Hidden devices are listed under **Hidden devices** in the background menu.
+- **One icon per device:** its symbol inside a ring that fills with the charge. Ring and symbol are green, yellow-green at 40% and red at 20%; a yellow ⚡ means charging. Hover for the name and exact percentage.
+- **Menu:** click or right-click a device icon for **Show as** (change its symbol), **Hide this device**, the **Devices** toggles (Headphones / Keyboard / Mouse), **Hidden devices**, **Light taskbar colors**, **Refresh now**, **Start with Windows** and **Quit**.
+- **No devices yet?** A green battery icon stands in with the same menu until device icons appear. If Synapse still sends no data after 45 s, a notification offers to open it.
+- **Windows may hide new icons** under the ^ arrow: drag them onto the taskbar, or turn them on in **Settings → Personalization → Taskbar → Other system tray icons**.
 
 ## Supported devices
 
@@ -39,7 +29,7 @@ Detected automatically from Synapse:
 | Speaker    | Clio, Nommo, Leviathan                                         |
 | Controller | Wolverine, Kishi, Raiju                                        |
 
-Headphones, keyboard and mouse have fixed slots. Other devices, and a second device of the same type, are added next to them.
+Headphones, keyboard and mouse each keep one icon (the device with the better reading wins). Other devices, and a second device of the same type, get icons of their own.
 
 ## Development
 
@@ -47,7 +37,7 @@ Headphones, keyboard and mouse have fixed slots. Other devices, and a second dev
 npm install
 npm start          # run from source
 npm run build      # portable .exe in dist/ (Windows only)
-npm run tray-icon  # regenerate the tray icon
+npm run tray-icon  # redraw the battery icon (assets/tray-icon.png, build/icon.png)
 ```
 
 **Releases are built by GitHub Actions** (`.github/workflows/build.yml`). Push a version tag and the workflow builds the portable .exe on Windows and attaches it to a new release:

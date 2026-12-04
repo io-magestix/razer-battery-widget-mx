@@ -2,35 +2,11 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:" />
   <title>Razer Battery Widget</title>
-  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="resize-grips" aria-hidden="true">
-    <div class="resize-grip resize-n" data-edge="n"></div>
-    <div class="resize-grip resize-ne" data-edge="ne"></div>
-    <div class="resize-grip resize-e" data-edge="e"></div>
-    <div class="resize-grip resize-se" data-edge="se"></div>
-    <div class="resize-grip resize-s" data-edge="s"></div>
-    <div class="resize-grip resize-sw" data-edge="sw"></div>
-    <div class="resize-grip resize-w" data-edge="w"></div>
-    <div class="resize-grip resize-nw" data-edge="nw"></div>
-  </div>
-  <div class="widget" id="widget-root">
-    <button type="button" class="refresh-btn" id="refresh-btn" title="Refresh device status" aria-label="Refresh">↻</button>
-    <button type="button" class="refresh-btn hide-btn" id="hide-btn" title="Hide widget (battery stays in the taskbar)" aria-label="Hide widget">–</button>
-    <div class="synapse-warning" id="synapse-warning" role="alert" hidden>
-      <span class="synapse-warning-icon" aria-hidden="true">⚠</span>
-      <div class="synapse-warning-text">
-        <strong>No data from Razer Synapse</strong>
-        <span>It may be waiting for an update. Open it so it can finish.</span>
-      </div>
-      <button type="button" class="synapse-warning-close" id="synapse-warning-close" title="Dismiss" aria-label="Dismiss">×</button>
-    </div>
-    <div class="devices" id="devices"></div>
-  </div>
+  <!-- Never shown: this page only draws the tray icons (see renderer.js). -->
   <script src="renderer.js"></script>
 </body>
 </html>
