@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.0] — 2026-12-04
+
+### Changed
+
+- **Bigger charging bolt** — about three times the area, so charging is obvious at 16 px.
+- **Disconnected devices are greyed out** — a device Synapse no longer reports (switched off, out of range, unplugged) keeps its icon in grey at its last known level, without the bolt; the tooltip and menu say "disconnected, last N%". With Synapse 4, a device counts as disconnected once it drops out of Synapse's latest device list; a connected device always wins its slot over a disconnected one with the same type or name.
+
 ## [1.10.0] — 2026-12-04
 
 ### Changed
