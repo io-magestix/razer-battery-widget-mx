@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.11.1] — 2026-12-04
+
+### Fixed
+
+- **Switched-off devices showed as an empty red battery** — Synapse 4 keeps a switched-off or out-of-range device in its list at 0% and not charging. That reading now counts as disconnected: the icon turns grey at the device's last real level instead of red at 0%. A device at 0% that is charging still shows as connected.
+
 ## [1.11.0] — 2026-12-04
 
 ### Changed

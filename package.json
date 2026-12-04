@@ -1,6 +1,6 @@
 {
   "name": "razer-battery-widget",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "description": "Windows tray icons showing battery for Razer wireless gear (headphones, keyboard, mouse)",
   "main": "main.js",
   "scripts": {
