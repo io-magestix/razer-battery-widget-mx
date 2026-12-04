@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.12.1] — 2026-12-04
+
+### Fixed
+
+- **Updates still took about 15 s on Windows** — Windows holds back change notices for a file another program keeps open and appends to, which Synapse does with its log, so the 1.12.0 folder watch rarely fired and the 30 s fallback did the work. The app now also checks the log's size every second, so a device change shows up within about a second of Synapse writing it.
+
 ## [1.12.0] — 2026-12-04
 
 ### Changed
