@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.12.0] — 2026-12-04
+
+### Changed
+
+- **Near-instant updates with Synapse 4** — the app now watches Synapse's log folder and reads it about 0.3 s after Synapse writes, instead of every 30 s. A new log file (after Synapse rotates its logs) is picked up the same way. The 30 s refresh stays as a fallback.
+
 ## [1.11.1] — 2026-12-04
 
 ### Fixed
