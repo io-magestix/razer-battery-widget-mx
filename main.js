@@ -4,7 +4,6 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { RazerWatcher } = require('./watcher/razer_watcher');
-const { readWindowsAudioLevels, setWindowsAudioLevels, shutdownAudioWorker } = require('./lib/read_windows_audio');
 
 // Use a local userData folder in dev so cache/settings aren't blocked (e.g. "Access is denied")
 if (!app.isPackaged) {
@@ -22,33 +21,25 @@ const START_HIDDEN_ARG = '--start-hidden';
 
 let mainWindow = null;
 let windowResizeSession = null;
-/** Height the window had before opening the volume panel forced it taller (restored on close). */
-let heightBeforeVolumeExpand = null;
 
 /** Default / design size (also used for 50% minimum math). */
 const DEFAULT_WINDOW_WIDTH = 440;
-const DEFAULT_WINDOW_HEIGHT = 292;
+const DEFAULT_WINDOW_HEIGHT = 170;
 const MIN_WINDOW_WIDTH = Math.round(DEFAULT_WINDOW_WIDTH * 0.5);
-const MIN_WINDOW_HEIGHT_COLLAPSED = Math.round(DEFAULT_WINDOW_HEIGHT * 0.5);
-/** When volume panel is visible: min height to avoid overlap (~20% below previous 332px cap). */
-const MIN_WINDOW_HEIGHT_VOLUME_OPEN = 266;
+/** Smallest height that still fits the compact rings layout. */
+const MIN_WINDOW_HEIGHT = 146;
 
 const RESIZE_MAX_W = 2400;
 const RESIZE_MAX_H = 1800;
 
-function getWindowMinimumHeight() {
-  const s = loadSettings();
-  return s.volumePanelVisible !== false ? MIN_WINDOW_HEIGHT_VOLUME_OPEN : MIN_WINDOW_HEIGHT_COLLAPSED;
-}
-
 function getResizeMinimums() {
-  return { w: MIN_WINDOW_WIDTH, h: getWindowMinimumHeight() };
+  return { w: MIN_WINDOW_WIDTH, h: MIN_WINDOW_HEIGHT };
 }
 
 function applyWindowMinimumConstraints() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const minW = MIN_WINDOW_WIDTH;
-  const minH = getWindowMinimumHeight();
+  const minH = MIN_WINDOW_HEIGHT;
   mainWindow.setMinimumSize(minW, minH);
   const b = mainWindow.getBounds();
   let { x, y, width, height } = b;
@@ -96,12 +87,14 @@ function computeResizedBounds(orig, edge, dx, dy) {
 let razerWatcher = null;
 let tray = null;
 let isQuitting = false;
-let audioLevelsTimer = null;
 let devicesPushTimer = null;
 let alwaysOnTopPollTimer = null;
-const AUDIO_LEVELS_POLL_MS = 2000;
+let pointerPollTimer = null;
+let pointerInside = false;
 const DEVICES_POLL_MS = 30 * 1000;
 const ALWAYS_ON_TOP_REAPPLY_MS = 2500;
+/** How often to check whether the cursor is over the widget (drives the hover-only buttons). */
+const POINTER_POLL_MS = 120;
 const SETTINGS_PATH = path.join(app.getPath('userData'), 'settings.json');
 
 function loadSettings() {
@@ -124,12 +117,13 @@ function defaultSettings() {
   return {
     openAtLogin: true,
     alwaysOnTop: true,
-    volumePanelVisible: true,
     deviceVisibility: { headphones: true, keyboard: true, mouse: true },
     /** Per-device icon choice or "hidden", keyed by lowercase device name (absent = auto-detect). */
     deviceOverrides: {},
     deviceTrayIcons: true,
     startHidden: false,
+    /** 'default' (dark card), 'glass-light' or 'glass-dark' (see-through acrylic, white or dark tint). */
+    background: 'default',
     windowBounds: null,
   };
 }
@@ -271,7 +265,7 @@ let synapseWarnedThisLaunch = false;
 let synapseWarningActive = false;
 
 function getSynapseStatus() {
-  return { noData: synapseWarningActive, canOpen: fs.existsSync(SYNAPSE_LAUNCHER_PATH) };
+  return { noData: synapseWarningActive };
 }
 
 function updateSynapseStatus() {
@@ -329,24 +323,6 @@ function openSynapse() {
   return true;
 }
 
-let audioLevelsInFlight = false;
-
-/** Poll Windows volume for the panel; skipped while nobody can see it (widget hidden or panel closed). */
-async function pushAudioLevels() {
-  if (isQuitting || audioLevelsInFlight) return;
-  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
-  if (loadSettings().volumePanelVisible === false) return;
-  audioLevelsInFlight = true;
-  try {
-    const levels = await readWindowsAudioLevels(app);
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('audio-levels-update', levels);
-    }
-  } finally {
-    audioLevelsInFlight = false;
-  }
-}
-
 /** Last time the widget moved; Z-order re-apply waits until a drag is over. */
 let lastWindowMoveAt = 0;
 
@@ -358,6 +334,23 @@ async function tickDevicesFromMain() {
     console.warn('tickDevicesFromMain:', e.message);
   }
   pushDevicesToRenderer();
+}
+
+/**
+ * Tell the renderer when the cursor enters or leaves the widget. Windows sends no mouse events
+ * from the frameless window's drag region, so CSS :hover can't see the pointer there.
+ */
+function pushPointerInside() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  let inside = false;
+  if (mainWindow.isVisible()) {
+    const p = screen.getCursorScreenPoint();
+    const b = mainWindow.getBounds();
+    inside = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+  }
+  if (inside === pointerInside) return;
+  pointerInside = inside;
+  mainWindow.webContents.send('pointer-inside', inside);
 }
 
 function hideWidget() {
@@ -378,7 +371,7 @@ function createWindow({ show = true } = {}) {
   const winAlwaysOnTop = !!settingsForWin.alwaysOnTop;
   const wb = settingsForWin.windowBounds;
   const minW0 = MIN_WINDOW_WIDTH;
-  const minH0 = getWindowMinimumHeight();
+  const minH0 = MIN_WINDOW_HEIGHT;
   let winW = DEFAULT_WINDOW_WIDTH;
   let winH = DEFAULT_WINDOW_HEIGHT;
   let winX;
@@ -420,11 +413,11 @@ function createWindow({ show = true } = {}) {
     applyAlwaysOnTopToMainWindow();
     applyWindowMinimumConstraints();
     updateTrayMenu();
-    pushAudioLevels();
   });
   mainWindow.on('hide', () => updateTrayMenu());
   mainWindow.webContents.once('did-finish-load', () => {
     pushDevicesToRenderer();
+    applyBackgroundMaterial();
     applyAlwaysOnTopToMainWindow();
     applyWindowMinimumConstraints();
   });
@@ -594,6 +587,40 @@ function reopenTrayMenu() {
   }, 0);
 }
 
+const BACKGROUNDS = [
+  { key: 'default', label: 'Default' },
+  { key: 'glass-light', label: 'Light glass' },
+  { key: 'glass-dark', label: 'Dark glass' },
+];
+
+function backgroundOf(settings) {
+  return BACKGROUNDS.some((b) => b.key === settings.background) ? settings.background : 'default';
+}
+
+/**
+ * For the glass backgrounds, Windows 11 22H2+ draws an acrylic (blurred desktop) backdrop behind
+ * the page and the CSS adds the white or dark tint. Elsewhere the call is missing or ignored and
+ * the widget falls back to the tint only.
+ */
+function applyBackgroundMaterial() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (process.platform !== 'win32' || typeof mainWindow.setBackgroundMaterial !== 'function') return;
+  try {
+    mainWindow.setBackgroundMaterial(backgroundOf(loadSettings()) === 'default' ? 'none' : 'acrylic');
+  } catch (e) {
+    console.warn('applyBackgroundMaterial:', e.message);
+  }
+}
+
+function setBackground(value) {
+  const settings = loadSettings();
+  settings.background = backgroundOf({ background: value });
+  saveSettings(settings);
+  applyBackgroundMaterial();
+  updateTrayMenu();
+  pushSettingsToRenderer();
+}
+
 function updateTrayMenu() {
   if (!tray) return;
   const settings = loadSettings();
@@ -613,6 +640,14 @@ function updateTrayMenu() {
         setDeviceTypeVisible(key, item.checked);
         reopenTrayMenu();
       },
+    })),
+    { type: 'separator' },
+    { label: 'Style', enabled: false },
+    ...BACKGROUNDS.map(({ key, label }) => ({
+      label,
+      type: 'radio',
+      checked: backgroundOf(settings) === key,
+      click: () => setBackground(key),
     })),
     { type: 'separator' },
     {
@@ -690,9 +725,6 @@ app.whenReady().then(() => {
   devicesPushTimer = setInterval(tickDevicesFromMain, DEVICES_POLL_MS);
   setTimeout(tickDevicesFromMain, 2500);
 
-  audioLevelsTimer = setInterval(pushAudioLevels, AUDIO_LEVELS_POLL_MS);
-  setTimeout(pushAudioLevels, 500);
-
   createTray();
   createWindow({ show: !startHidden });
 
@@ -703,6 +735,8 @@ app.whenReady().then(() => {
     if (Date.now() - lastWindowMoveAt < 1000) return;
     applyAlwaysOnTopToMainWindow();
   }, ALWAYS_ON_TOP_REAPPLY_MS);
+
+  pointerPollTimer = setInterval(pushPointerInside, POINTER_POLL_MS);
 });
 
 app.on('window-all-closed', (e) => {
@@ -718,10 +752,6 @@ app.on('activate', () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
-  if (audioLevelsTimer) {
-    clearInterval(audioLevelsTimer);
-    audioLevelsTimer = null;
-  }
   if (devicesPushTimer) {
     clearInterval(devicesPushTimer);
     devicesPushTimer = null;
@@ -730,7 +760,10 @@ app.on('before-quit', () => {
     clearInterval(alwaysOnTopPollTimer);
     alwaysOnTopPollTimer = null;
   }
-  shutdownAudioWorker();
+  if (pointerPollTimer) {
+    clearInterval(pointerPollTimer);
+    pointerPollTimer = null;
+  }
   destroyDeviceTrays();
   if (tray) try { tray.destroy(); tray = null; } catch (_) {}
   if (razerWatcher) razerWatcher.stop();
@@ -739,20 +772,6 @@ app.on('before-quit', () => {
   mainWindow = null;
 });
 
-ipcMain.handle('get-audio-levels', () => readWindowsAudioLevels(app));
-ipcMain.handle('set-audio-levels', async (_, payload) => {
-  const playbackPct =
-    payload && Number.isFinite(payload.playback) ? Math.max(0, Math.min(100, Math.round(payload.playback))) : -1;
-  const capturePct =
-    payload && Number.isFinite(payload.capture) ? Math.max(0, Math.min(100, Math.round(payload.capture))) : -1;
-  if (playbackPct < 0 && capturePct < 0) return readWindowsAudioLevels(app);
-  const result = await setWindowsAudioLevels(app, { playbackPct, capturePct });
-  const out = result ?? (await readWindowsAudioLevels(app));
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('audio-levels-update', out);
-  }
-  return out;
-});
 ipcMain.handle('get-devices', () => (razerWatcher ? razerWatcher.listDevices() : []));
 ipcMain.handle('refresh-devices', async () => {
   if (razerWatcher) {
@@ -763,7 +782,6 @@ ipcMain.handle('refresh-devices', async () => {
   return [];
 });
 ipcMain.handle('get-synapse-status', () => getSynapseStatus());
-ipcMain.handle('open-synapse', () => openSynapse());
 ipcMain.handle('get-settings', () => loadSettings());
 ipcMain.handle('set-open-at-login', (_, value) => {
   const settings = loadSettings();
@@ -844,27 +862,7 @@ ipcMain.handle('set-always-on-top', (_, value) => {
   applyAlwaysOnTopToMainWindow();
   updateTrayMenu();
 });
-ipcMain.handle('set-volume-panel-visible', (_, value) => {
-  const settings = loadSettings();
-  settings.volumePanelVisible = !!value;
-  saveSettings(settings);
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  // Polling pauses while the panel is closed, so fetch fresh levels when it opens.
-  if (value) pushAudioLevels();
-  const before = mainWindow.getBounds();
-  applyWindowMinimumConstraints();
-  if (value) {
-    // applyWindowMinimumConstraints already grew the window if needed; remember
-    // the pre-expand height so closing the panel returns to the original size.
-    heightBeforeVolumeExpand = before.height < getWindowMinimumHeight() ? before.height : null;
-  } else if (heightBeforeVolumeExpand !== null) {
-    const b = mainWindow.getBounds();
-    const restored = Math.max(MIN_WINDOW_HEIGHT_COLLAPSED, Math.round(heightBeforeVolumeExpand));
-    mainWindow.setBounds({ x: b.x, y: b.y, width: b.width, height: restored }, false);
-    heightBeforeVolumeExpand = null;
-  }
-});
-
+ipcMain.handle('set-background', (_, value) => setBackground(String(value)));
 ipcMain.handle('set-device-visibility', (_, payload) => {
   const typeKey = payload && String(payload.type);
   if (!DEVICE_SLOT_TYPES.some((t) => t.key === typeKey)) return loadSettings();
@@ -878,8 +876,6 @@ ipcMain.handle('set-device-override', (_, payload) =>
 ipcMain.on('window-resize-start', (event, edge) => {
   const win = BrowserWindow.fromWebContents(event.sender);
   if (!win || win.isDestroyed()) return;
-  // A manual resize expresses a new preferred size; don't undo it when the volume panel closes.
-  heightBeforeVolumeExpand = null;
   windowResizeSession = {
     win,
     edge: String(edge || ''),

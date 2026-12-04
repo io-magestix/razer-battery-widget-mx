@@ -1,119 +1,63 @@
 # Razer Battery Widget
 
-A lightweight Windows desktop widget that shows battery level and charging status for your Razer wireless devices—headphones, keyboard, and mouse—in one place. Styled with Razer’s dark theme and green accents.
+A small Windows desktop widget that shows the battery level and charging state of your Razer wireless devices in one place.
 
 <img width="439" height="265" alt="image" src="https://github.com/user-attachments/assets/eb03ec38-da64-43fe-8d12-d8c1872e3a83" />
 
+## Install
 
----
+1. Download **Razer Battery Widget Setup x.x.x.exe** from the [latest release](https://github.com/LeonardoVidolin/razer-battery-widget/releases/latest).
+2. Run the installer and launch the app. The widget appears on the desktop and an icon in the system tray.
 
-## Download
-
-**[Download the latest release (Windows installer)](https://github.com/LeonardoVidolin/razer-battery-widget/releases/latest)**
-
-1. Download **Razer Battery Widget Setup x.x.x.exe**
-2. Run the installer
-3. Launch the app—the widget appears on your desktop and an icon sits in the system tray
-
-**Requirement:** [Razer Synapse 3](https://www.razer.com/synapse-3) or [Razer Synapse 4](https://www.razer.com/synapse) must be running. The widget reads battery data from Synapse’s logs—no extra drivers or USB access needed.
-
----
+**Requires** Windows 10 or 11 and [Razer Synapse 3](https://www.razer.com/synapse-3) or [Synapse 4](https://www.razer.com/synapse) running in the background. Battery data is read from Synapse's logs, so no drivers or admin rights are needed.
 
 ## Features
 
-- **Three device slots** — Headphones, keyboard, and mouse with clear icons and circular battery indicators
-- **Charging indicator** — Lightning icon when a device is charging
-- **Razer-style UI** — Dark background, green accents
-- **Volume** — Adjust Windows output (headphones) and microphone levels from the widget (Windows only)
-- **System tray** — Minimize to the tray; double-click or use the menu to show the widget again
-- **Start with Windows** — Optional launch at login (toggle in the tray menu)
-- **Battery refresh** — Synapse logs are polled about every 30 seconds from the main process, with extra reads at startup so devices show up sooner
-
----
-
-## Requirements
-
-- **Windows** 10 or 11
-- **Razer Synapse 3** or **Razer Synapse 4** (running in the background)
-- No admin rights or extra drivers required
-
----
+- **Battery rings** for each device. The ring, icon and percentage turn yellow-green at 40% and red at 20%; ⚡ marks a charging device.
+- **Fits any size.** Devices share the widget evenly and arrange themselves in a row, a column or a grid, scaling with the window.
+- **Three styles:** Default (dark card), Light glass and Dark glass (see-through, with acrylic blur on Windows 11).
+- **Tray icons** with each device's battery number, optional.
+- **Warning** when Synapse sends no data, which usually means it is waiting for an update.
 
 ## Usage
 
-- **Move the widget** — Drag it by the background (the card is draggable; a small transparent margin around it keeps the window edges resizable)
-- **Resize** — Drag any window edge or corner to change size (including dedicated invisible hit-zones on the frameless border); dimensions are remembered. Minimum size is **50%** of the default footprint (**220×146** when the volume section is hidden, **220×266** when it is shown). Very small windows switch to a **compact** layout (smaller rings, smaller battery % text, slimmer volume rows).
-- **Volume section** — Use the small button on the divider line to show or hide the volume sliders (audio keeps working; only the UI is hidden)
-- **Minimize** — Close the window; the app stays in the system tray
-- **Show again** — Double-click the tray icon or right-click → **Show Widget**
-- **Tray menu** — Right-click the tray icon for **Always on top**, **Start with Windows**, and **Quit**
-
----
+- **Move:** drag the widget's background. **Resize:** drag an edge or corner (minimum 220×146). Size and position are remembered.
+- **Refresh / hide:** hover over the widget to show ↻ and – in the top-right corner. A hidden widget comes back with a double-click on a tray icon.
+- **Settings:** right-click a tray icon or the widget's background for device slots, **Style**, **Always on top**, **Start with Windows**, **Start hidden** and **Battery icons in taskbar**.
+- **Per device:** right-click a device for **Show as** (change its icon) or **Hide this device**. Hidden devices are listed under **Hidden devices** in the background menu.
 
 ## Supported devices
 
-Devices are detected automatically from Synapse. Typical matches:
+Detected automatically from Synapse:
 
-| Slot       | Examples                                                                 |
-| ---------- | ------------------------------------------------------------------------ |
-| Headphones | BlackShark, Kraken, Barracuda, Nari, Thresher, and other headsets        |
-| Keyboard   | BlackWidow, Huntsman, Ornata, Cynosa, DeathStalker                        |
-| Mouse      | DeathAdder, Viper, Basilisk, Mamba, Naga, Orochi, Cobra, Pro Click       |
+| Type       | Examples                                                       |
+| ---------- | -------------------------------------------------------------- |
+| Headphones | BlackShark, Kraken, Barracuda, Nari, Thresher                  |
+| Keyboard   | BlackWidow, Huntsman, Ornata, Cynosa, DeathStalker             |
+| Mouse      | DeathAdder, Viper, Basilisk, Mamba, Naga, Orochi, Cobra        |
+| Speaker    | Clio, Nommo, Leviathan                                         |
+| Controller | Wolverine, Kishi, Raiju                                        |
 
-| Speaker    | Clio, Nommo, Leviathan                                                   |
-| Controller | Wolverine, Kishi, Raiju                                                  |
+Headphones, keyboard and mouse have fixed slots. Other devices, and a second device of the same type, are added next to them.
 
-Headphones, keyboard and mouse are the three fixed slots. Speakers, controllers, unrecognized devices (shown with a generic battery icon) and any second device of the same type get their own card next to them.
-
-**Wrong icon or a device you don’t want?** Right-click the device in the widget:
-
-- **Show as** — pick Headphones, Keyboard, Mouse, Speaker, Controller or Other device (or go back to Auto-detect). The choice is remembered per device name.
-- **Hide this device** — removes it from the widget and the taskbar. Hidden devices are listed at the bottom of the widget’s right-click menu (on the background) under **Hidden devices**, where you can show them again.
-
----
-
-## For developers
-
-### Run from source
+## Development
 
 ```bash
-git clone https://github.com/LeonardoVidolin/razer-battery-widget.git
-cd razer-battery-widget
 npm install
-npm start
+npm start          # run from source
+npm run build      # Windows installer in dist/
+npm run tray-icon  # regenerate the tray icon
 ```
 
-### Build the installer
+If the build fails because `app.asar` is locked, close the running widget, or build to another folder with `npm run dist:fresh` (`dist-new/`) or `npm run dist:install` (`dist-install/`).
 
-```bash
-npm run build
-```
-
-The installer is created in the `dist/` folder. If the build fails because `app.asar` is locked, close the Razer Battery Widget (and any dev `npm start` instance), or run **`npm run dist:fresh`** (output in `dist-new/`) or **`npm run dist:install`** (output in `dist-install/`).
-
-### How it works
-
-Battery data is read from Razer Synapse log files (same approach as [razer-taskbar](https://github.com/sanraith/razer-taskbar)):
+Battery data comes from the Synapse logs (the same approach as [razer-taskbar](https://github.com/sanraith/razer-taskbar)):
 
 - **Synapse 3:** `%LOCALAPPDATA%\Razer\Synapse3\Log\Razer Synapse 3.log`
 - **Synapse 4:** `%LOCALAPPDATA%\Razer\RazerAppEngine\User Data\Logs\systray_systrayv*.log`
 
-Device names and keywords can be extended in `renderer.js` to support more products.
-
-### Regenerate tray icon
-
-```bash
-npm run tray-icon
-```
-
----
+To support more products, extend the device keywords in `renderer.js`. Release checklist and Git setup are in [docs/](docs/).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
-
----
-
-**Maintainer:** Release checklist and Git setup are in the [docs/](docs/) folder.
-
-*Not affiliated with Razer Inc. Razer and Synapse are trademarks of Razer Inc.*
+MIT, see [LICENSE](LICENSE). Not affiliated with Razer Inc. Razer and Synapse are trademarks of Razer Inc.

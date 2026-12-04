@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Background setting** — Default (the dark card), **Light glass** or **Dark glass**: a frosted, see-through background without a border, tinted white or dark (Windows 11 acrylic blur where available). Pick it under **Style** in the tray menu or the widget's right-click menu.
+
+### Changed
+
+- **Devices fill the widget** — they share the space evenly, arrange themselves in a row, a column or a grid to fit the window, and scale with its size.
+- **Charge colour on the whole device** — the ring, icon, ⚡ and percentage all turn yellow-green at 40% and red at 20%.
+- **Refresh and hide buttons** — moved to the top-right corner and shown only while the pointer is over the widget.
+
+### Removed
+
+- **Volume controls** — the output and microphone sliders are gone; the widget now shows battery status only. This also removes the background PowerShell process that polled Windows volume every 2 s (`lib/`). The default window is now 440×170 and the minimum 220×146.
+- **Open Synapse button** in the "no data" banner. Clicking the Windows notification still opens Synapse.
+
 ## [1.7.0] — 2026-10-20
 
 ### Added

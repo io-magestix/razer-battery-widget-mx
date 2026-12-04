@@ -121,11 +121,11 @@
       : `${typeLabel(type)} — right-click to hide`;
     const deviceAttr = device ? ` data-device="${escapeHtml(deviceKey(device))}"` : '';
     return `
-      <div class="device ${device ? '' : 'empty-slot'}" data-type="${type}"${isSlot ? ' data-slot="1"' : ''}${deviceAttr} title="${title}">
+      <div class="device ${device ? fillClass : 'empty-slot'}" data-type="${type}"${isSlot ? ' data-slot="1"' : ''}${deviceAttr} title="${title}">
         <div class="device-slot">
           <svg class="ring" viewBox="0 0 76 76">
             <circle class="ring-bg" cx="38" cy="38" r="${R}"/>
-            <circle class="ring-fill ${fillClass}" cx="38" cy="38" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${offset}"/>
+            <circle class="ring-fill" cx="38" cy="38" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${offset}"/>
           </svg>
           <div class="device-icon">${icon}</div>
           ${charging ? `<div class="charging">${LIGHTNING}</div>` : ''}
@@ -257,14 +257,46 @@
     window.electronAPI.setTrayBatteryIcons(items);
   }
 
+  // Share of a grid cell a ring may use; must match --ring in styles.css (.device).
+  const DEVICE_FILL_W = 0.78;
+  const DEVICE_FILL_H = 0.72;
+
+  /**
+   * Split the devices into the rows × columns grid that gives the biggest rings for the panel's
+   * current shape: one row in a wide widget, one column in a tall one, a grid in between.
+   * On a tie the layout with fewer rows wins.
+   */
+  const devicesEl = document.getElementById('devices');
+
+  function layoutDevices() {
+    if (!devicesEl) return;
+    const n = Math.max(1, devicesEl.children.length);
+    const w = devicesEl.clientWidth;
+    const h = devicesEl.clientHeight;
+    let best = { cols: n, rows: 1, ring: -1 };
+    for (let rows = 1; rows <= n; rows++) {
+      const cols = Math.ceil(n / rows);
+      if ((rows - 1) * cols >= n) continue; // an empty row would waste space
+      const ring = Math.min((w / cols) * DEVICE_FILL_W, (h / rows) * DEVICE_FILL_H);
+      if (ring > best.ring + 0.5) best = { cols, rows, ring };
+    }
+    devicesEl.style.setProperty('--cols', String(best.cols));
+    devicesEl.style.setProperty('--rows', String(best.rows));
+  }
+
+  if (devicesEl) {
+    const devicesResizeObserver = new ResizeObserver(() => layoutDevices());
+    devicesResizeObserver.observe(devicesEl);
+  }
+
   function render(devices) {
     if (Array.isArray(devices)) lastDevices = devices;
     const picked = pickDevices(lastDevices, deviceVisibility);
-    const container = document.getElementById('devices');
-    container.innerHTML =
-      SLOT_TYPES.filter((k) => deviceVisibility[k] !== false)
-        .map((k) => renderDevice(k, picked.slots[k], true))
-        .join('') + picked.extras.map((e) => renderDevice(e.type, e.device, false)).join('');
+    const slotTypes = SLOT_TYPES.filter((k) => deviceVisibility[k] !== false);
+    devicesEl.innerHTML =
+      slotTypes.map((k) => renderDevice(k, picked.slots[k], true)).join('') +
+      picked.extras.map((e) => renderDevice(e.type, e.device, false)).join('');
+    layoutDevices();
     sendTrayBatteryIcons(picked);
   }
 
@@ -292,6 +324,9 @@
   function applySettings(s) {
     deviceVisibility = normalizeDeviceVisibility(s && s.deviceVisibility);
     deviceOverrides = normalizeDeviceOverrides(s && s.deviceOverrides);
+    const bg = s && s.background;
+    document.body.classList.toggle('glass', bg === 'glass-light' || bg === 'glass-dark');
+    document.body.classList.toggle('glass--dark', bg === 'glass-dark');
   }
 
   function setDeviceTypeVisible(type, visible) {
@@ -404,6 +439,12 @@
       <div data-hidden-devices></div>
       <div class="context-menu-sep"></div>
       <button type="button" class="context-menu-item" data-menu-action="always-on-top">${check}Always on top</button>
+      <div class="context-menu-sep"></div>
+      <div class="context-menu-header">Style</div>
+      <button type="button" class="context-menu-item" data-menu-bg="default">${check}Default</button>
+      <button type="button" class="context-menu-item" data-menu-bg="glass-light">${check}Light glass</button>
+      <button type="button" class="context-menu-item" data-menu-bg="glass-dark">${check}Dark glass</button>
+      <div class="context-menu-sep"></div>
       <button type="button" class="context-menu-item" data-menu-action="open-at-login">${check}Start with Windows</button>
       <button type="button" class="context-menu-item" data-menu-action="start-hidden">${check}Start hidden (taskbar icons only)</button>
       <button type="button" class="context-menu-item" data-menu-action="tray-icons">${check}Battery icons in taskbar</button>
@@ -434,8 +475,19 @@
         setDeviceTypeVisible(devType, next);
         return; // keep the menu open for more toggles
       }
+      const bg = item.dataset.menuBg;
+      if (bg) {
+        el.querySelectorAll('[data-menu-bg]').forEach((b) => b.classList.toggle('checked', b === item));
+        if (typeof api.setBackground === 'function') api.setBackground(bg);
+        return; // keep the menu open to compare backgrounds
+      }
       const action = item.dataset.menuAction;
-      if (action === 'always-on-top' || action === 'open-at-login' || action === 'tray-icons' || action === 'start-hidden') {
+      if (
+        action === 'always-on-top' ||
+        action === 'open-at-login' ||
+        action === 'tray-icons' ||
+        action === 'start-hidden'
+      ) {
         const next = !item.classList.contains('checked');
         item.classList.toggle('checked', next);
         if (action === 'always-on-top' && typeof api.setAlwaysOnTop === 'function') api.setAlwaysOnTop(next);
@@ -466,6 +518,8 @@
     const oal = el.querySelector('[data-menu-action="open-at-login"]');
     const tico = el.querySelector('[data-menu-action="tray-icons"]');
     const shid = el.querySelector('[data-menu-action="start-hidden"]');
+    const bg = (settings && settings.background) || 'default';
+    el.querySelectorAll('[data-menu-bg]').forEach((b) => b.classList.toggle('checked', b.dataset.menuBg === bg));
     if (aot) aot.classList.toggle('checked', !settings || settings.alwaysOnTop !== false);
     if (oal) oal.classList.toggle('checked', !settings || settings.openAtLogin !== false);
     if (tico) tico.classList.toggle('checked', !settings || settings.deviceTrayIcons !== false);
@@ -542,9 +596,6 @@
       try {
         const list = await window.electronAPI.refreshDevices();
         render(Array.isArray(list) ? list : []);
-        if (typeof window.electronAPI.getAudioLevels === 'function') {
-          window.electronAPI.getAudioLevels().then(renderAudioLevels).catch(() => {});
-        }
       } catch (_) {
         const list = await window.electronAPI.getDevices().catch(() => []);
         render(Array.isArray(list) ? list : []);
@@ -556,7 +607,6 @@
 
   // Warning shown when Synapse reports no devices (often stuck on a pending update until opened).
   const synapseWarning = document.getElementById('synapse-warning');
-  const synapseWarningOpen = document.getElementById('synapse-warning-open');
   let synapseWarningDismissed = false;
 
   function renderSynapseStatus(status) {
@@ -564,15 +614,6 @@
     const noData = !!(status && status.noData);
     // Main only reports the first dropout of each launch; a dismissed warning stays hidden.
     synapseWarning.hidden = !noData || synapseWarningDismissed;
-    if (synapseWarningOpen) synapseWarningOpen.hidden = !(status && status.canOpen);
-  }
-
-  if (synapseWarningOpen && window.electronAPI && typeof window.electronAPI.openSynapse === 'function') {
-    synapseWarningOpen.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      window.electronAPI.openSynapse();
-    });
   }
 
   const synapseWarningClose = document.getElementById('synapse-warning-close');
@@ -584,139 +625,6 @@
       if (synapseWarning) synapseWarning.hidden = true;
     });
   }
-
-  const ICON_SPEAKER =`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M17.66 6.34a8 8 0 0 1 0 11.32"/></svg>`;
-  const ICON_MIC = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3z"/><path d="M19 10v1a7 7 0 0 1-14 0v-1"/><path d="M12 18v4"/><path d="M8 22h8"/></svg>`;
-
-  function renderAudioLevels(data) {
-    const el = document.getElementById('volume-rows');
-    if (!el) return;
-    if (!data || typeof data.playback !== 'object' || typeof data.capture !== 'object') {
-      el.className = 'volume-rows unavailable';
-      const dash = `
-        <div class="volume-row">
-          <div class="volume-row-label">${ICON_SPEAKER}</div>
-          <div class="volume-row-body">
-            <div class="volume-row-title">Output (headphones)</div>
-            <div class="volume-track"><div class="volume-fill" style="width:0%"></div></div>
-          </div>
-          <span class="volume-pct">—</span>
-        </div>`;
-      const dash2 = `
-        <div class="volume-row">
-          <div class="volume-row-label">${ICON_MIC}</div>
-          <div class="volume-row-body">
-            <div class="volume-row-title">Microphone</div>
-            <div class="volume-track"><div class="volume-fill" style="width:0%"></div></div>
-          </div>
-          <span class="volume-pct">—</span>
-        </div>`;
-      el.innerHTML = dash + dash2;
-      return;
-    }
-    el.className = 'volume-rows';
-    function row(title, icon, slot, kind) {
-      const pct = Math.round((slot.level || 0) * 100);
-      const muted = !!slot.mute;
-      const w = muted ? 0 : pct;
-      const knobX = muted ? 0 : pct;
-      return `
-        <div class="volume-row ${muted ? 'muted' : ''}" data-volume-kind="${kind}">
-          <div class="volume-row-label" aria-hidden="true">${icon}</div>
-          <div class="volume-row-body">
-            <div class="volume-row-title">${title}</div>
-            <div class="volume-track" role="slider" aria-label="${title}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" tabindex="0">
-              <div class="volume-fill" style="width:${w}%"></div>
-              <button type="button" class="volume-knob" style="left:${knobX}%" aria-label="Adjust ${title}"></button>
-            </div>
-          </div>
-          <span class="volume-pct">${muted ? 'MUTE' : `${pct}%`}</span>
-        </div>`;
-    }
-    el.innerHTML =
-      row('Output (headphones)', ICON_SPEAKER, data.playback, 'playback') +
-      row('Microphone', ICON_MIC, data.capture, 'capture');
-  }
-
-  function setupVolumeSliderDrag() {
-    const root = document.getElementById('volume-rows');
-    if (!root || root.dataset.volumeDragBound === '1') return;
-    root.dataset.volumeDragBound = '1';
-
-    function pctFromClientX(track, clientX) {
-      const r = track.getBoundingClientRect();
-      if (r.width <= 0) return 0;
-      const x = Math.max(0, Math.min(clientX - r.left, r.width));
-      return Math.round((x / r.width) * 100);
-    }
-
-    function applyVisual(row, pct) {
-      const fill = row.querySelector('.volume-fill');
-      const knob = row.querySelector('.volume-knob');
-      const label = row.querySelector('.volume-pct');
-      const track = row.querySelector('.volume-track');
-      if (fill) fill.style.width = `${pct}%`;
-      if (knob) knob.style.left = `${pct}%`;
-      if (label) label.textContent = `${pct}%`;
-      if (track) track.setAttribute('aria-valuenow', String(pct));
-      if (pct > 0) row.classList.remove('muted');
-    }
-
-    function commitToWindows(kind, pct) {
-      if (!window.electronAPI || typeof window.electronAPI.setAudioLevels !== 'function') return;
-      const payload = kind === 'playback' ? { playback: pct } : { capture: pct };
-      window.electronAPI.setAudioLevels(payload).then((data) => {
-        if (data) renderAudioLevels(data);
-      }).catch(() => {});
-    }
-
-    root.addEventListener('mousedown', (e) => {
-      if (root.classList.contains('unavailable')) return;
-      const track = e.target.closest('.volume-track');
-      if (!track) return;
-      const row = track.closest('.volume-row');
-      const kind = row && row.dataset.volumeKind;
-      if (kind !== 'playback' && kind !== 'capture') return;
-      e.preventDefault();
-      let lastPct = pctFromClientX(track, e.clientX);
-      applyVisual(row, lastPct);
-      root.classList.add('volume-dragging');
-
-      const onMove = (ev) => {
-        lastPct = pctFromClientX(track, ev.clientX);
-        applyVisual(row, lastPct);
-      };
-      const onUp = () => {
-        root.classList.remove('volume-dragging');
-        window.removeEventListener('mousemove', onMove);
-        window.removeEventListener('mouseup', onUp);
-        commitToWindows(kind, lastPct);
-      };
-      window.addEventListener('mousemove', onMove);
-      window.addEventListener('mouseup', onUp);
-    });
-
-    root.addEventListener('keydown', (e) => {
-      if (root.classList.contains('unavailable')) return;
-      const track = e.target.closest('.volume-track');
-      if (!track || !root.contains(track)) return;
-      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home' && e.key !== 'End') return;
-      const row = track.closest('.volume-row');
-      const kind = row && row.dataset.volumeKind;
-      if (kind !== 'playback' && kind !== 'capture') return;
-      const cur = parseInt(track.getAttribute('aria-valuenow') || '0', 10);
-      let next = cur;
-      if (e.key === 'ArrowLeft') next = Math.max(0, cur - 5);
-      else if (e.key === 'ArrowRight') next = Math.min(100, cur + 5);
-      else if (e.key === 'Home') next = 0;
-      else if (e.key === 'End') next = 100;
-      applyVisual(row, next);
-      commitToWindows(kind, next);
-      e.preventDefault();
-    });
-  }
-
-  setupVolumeSliderDrag();
 
   function setupResizeGrips() {
     if (!window.electronAPI || typeof window.electronAPI.startWindowResize !== 'function') return;
@@ -747,33 +655,11 @@
   setupResizeGrips();
 
   const widgetRoot = document.getElementById('widget-root');
-  const volumePanelToggle = document.getElementById('volume-panel-toggle');
 
   function updateCompactLayout() {
     if (!widgetRoot) return;
-    const compact = window.innerHeight <= 274 || window.innerWidth <= 328;
+    const compact = window.innerHeight <= 150 || window.innerWidth <= 328;
     widgetRoot.classList.toggle('widget--compact', compact);
-  }
-
-  function applyVolumePanelVisible(visible) {
-    if (!widgetRoot || !volumePanelToggle) return;
-    widgetRoot.classList.toggle('widget--volume-collapsed', !visible);
-    volumePanelToggle.setAttribute('aria-expanded', String(visible));
-    volumePanelToggle.title = visible ? 'Hide volume controls' : 'Show volume controls';
-    const icon = volumePanelToggle.querySelector('.volume-panel-toggle-icon');
-    if (icon) icon.textContent = visible ? '▴' : '▾';
-    updateCompactLayout();
-  }
-
-  if (volumePanelToggle && window.electronAPI && typeof window.electronAPI.setVolumePanelVisible === 'function') {
-    volumePanelToggle.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const currentlyVisible = !widgetRoot.classList.contains('widget--volume-collapsed');
-      const nextVisible = !currentlyVisible;
-      applyVolumePanelVisible(nextVisible);
-      window.electronAPI.setVolumePanelVisible(nextVisible);
-    });
   }
 
   window.addEventListener('resize', () => {
@@ -787,18 +673,21 @@
         .getSettings()
         .then((s) => {
           applySettings(s);
-          applyVolumePanelVisible(s && s.volumePanelVisible !== false);
           render(lastDevices);
         })
-        .catch(() => applyVolumePanelVisible(true));
-    } else {
-      applyVolumePanelVisible(true);
+        .catch(() => {});
     }
 
     if (typeof window.electronAPI.onSettingsUpdate === 'function') {
       window.electronAPI.onSettingsUpdate((s) => {
         applySettings(s);
         render(lastDevices);
+      });
+    }
+
+    if (typeof window.electronAPI.onPointerInside === 'function') {
+      window.electronAPI.onPointerInside((inside) => {
+        if (widgetRoot) widgetRoot.classList.toggle('widget--pointer-inside', inside);
       });
     }
 
@@ -818,11 +707,6 @@
 
     window.electronAPI.onDevicesUpdate(render);
     window.electronAPI.getDevices().then((list) => render(Array.isArray(list) ? list : [])).catch(() => render([]));
-
-    if (typeof window.electronAPI.getAudioLevels === 'function') {
-      window.electronAPI.onAudioLevelsUpdate(renderAudioLevels);
-      window.electronAPI.getAudioLevels().then(renderAudioLevels).catch(() => renderAudioLevels(null));
-    }
 
     const DEVICES_UI_FALLBACK_MS = 30 * 1000;
     setInterval(() => {

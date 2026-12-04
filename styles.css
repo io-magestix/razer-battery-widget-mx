@@ -134,17 +134,46 @@ body {
   pointer-events: none;
 }
 
+/* Window controls sit in the top-right corner and appear only while the pointer is over the
+   widget (or a control has keyboard focus). They show as bare glyphs; the one under the pointer
+   gets its framed button. The box size never changes, so nothing shifts. */
+/* Glass backgrounds: see-through and frosted, no border, white (light) or near-black (dark) tint.
+   On Windows 11 the main process adds native acrylic behind the page, which blurs the desktop;
+   the window edge margin is dropped so the card and the acrylic area line up. */
+body.glass {
+  padding: 0;
+}
+
+.glass .widget {
+  border: none;
+  border-radius: 8px;
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.12) 100%);
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+  backdrop-filter: blur(24px) saturate(160%);
+}
+
+.glass .widget::before {
+  display: none;
+}
+
+.glass--dark .widget {
+  background: linear-gradient(160deg, rgba(14, 14, 18, 0.62) 0%, rgba(14, 14, 18, 0.46) 100%);
+}
+
 .refresh-btn {
   position: absolute;
   top: 8px;
-  right: 10px;
+  right: 42px;
   width: 28px;
   height: 28px;
   padding: 0;
-  border: 1px solid rgba(0, 255, 0, 0.35);
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: rgba(0, 255, 0, 0.15);
+  background: transparent;
   color: #00ff00;
+  opacity: 0;
+  visibility: hidden;
   font-size: 18px;
   line-height: 1;
   cursor: pointer;
@@ -152,16 +181,29 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.2s, transform 0.2s, border-color 0.2s;
+  transition: background 0.2s, transform 0.2s, border-color 0.2s, opacity 0.2s, visibility 0.2s;
   z-index: 10;
 }
 
 .hide-btn {
-  right: 44px;
+  right: 10px;
 }
 
-.refresh-btn:hover {
-  background: rgba(0, 255, 0, 0.22);
+/* .widget--pointer-inside comes from the main process: Windows sends no hover events from the
+   window's drag region, so :hover alone only fires over the devices. */
+.widget:hover .refresh-btn,
+.widget--pointer-inside .refresh-btn,
+.widget:focus-within .refresh-btn {
+  opacity: 0.6;
+  visibility: visible;
+}
+
+.refresh-btn:hover,
+.refresh-btn:focus-visible {
+  opacity: 1;
+  border-color: rgba(0, 255, 0, 0.35);
+  background: rgba(0, 255, 0, 0.15);
+  outline: none;
 }
 
 .refresh-btn:active {
@@ -182,61 +224,75 @@ body {
   to { transform: rotate(360deg); }
 }
 
+/* Devices fill the panel as an even grid of --cols × --rows equal cells. The renderer picks the
+   split that gives the biggest rings for the panel's shape (one row when wide, one column when
+   tall, a grid in between); a part-filled last row is centred. The panel is a size container, so
+   each ring is sized from its cell, and the icon, bolt and text scale with the ring. */
 .devices {
+  --cols: 3;
+  --rows: 1;
   flex: 1 1 auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: clamp(12px, 4vw, 32px);
   min-height: 0;
-  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-content: stretch;
+  container-type: size;
 }
 
 .device {
+  /* Charge colour as an RGB triplet; the ring, icon, bolt and percentage all use it. */
+  --level-rgb: 0, 255, 0;
+  /* 78% of the cell width leaves a gap between rings; 72% of the cell height leaves room for the
+     text below the ring (ring + 0.12 margin + 0.23 line = 1.35 rings). Keep in sync with
+     DEVICE_FILL_W / DEVICE_FILL_H in renderer.js. */
+  --ring: clamp(24px, min(100cqw / var(--cols) * 0.78, 100cqh / var(--rows) * 0.72), 240px);
+  flex: 0 0 calc(100% / var(--cols));
+  height: calc(100% / var(--rows));
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   -webkit-app-region: no-drag;
 }
 
+.device.low {
+  --level-rgb: 184, 230, 0;
+}
+
+.device.critical {
+  --level-rgb: 255, 68, 68;
+}
+
 .device-slot {
   position: relative;
-  width: 76px;
-  height: 76px;
+  width: var(--ring);
+  height: var(--ring);
 }
 
 .device-slot svg.ring {
+  display: block;
   transform: rotate(-90deg);
-  width: 76px;
-  height: 76px;
-  filter: drop-shadow(0 0 6px rgba(0, 255, 0, 0.15));
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 0 6px rgba(var(--level-rgb), 0.15));
 }
 
 .device-slot .ring-bg {
   fill: none;
-  stroke: rgba(0, 255, 0, 0.12);
+  stroke: rgba(var(--level-rgb), 0.12);
   stroke-width: 4;
 }
 
 .device-slot .ring-fill {
   fill: none;
-  stroke: #00ff00;
+  stroke: rgb(var(--level-rgb));
   stroke-width: 4;
   stroke-linecap: round;
   transition: stroke-dashoffset 0.35s ease;
-  filter: drop-shadow(0 0 8px rgba(0, 255, 0, 0.4));
-}
-
-.device-slot .ring-fill.low {
-  stroke: #b8e600;
-  filter: drop-shadow(0 0 6px rgba(184, 230, 0, 0.35));
-}
-
-.device-slot .ring-fill.critical {
-  stroke: #ff4444;
-  filter: drop-shadow(0 0 6px rgba(255, 68, 68, 0.4));
+  filter: drop-shadow(0 0 8px rgba(var(--level-rgb), 0.4));
 }
 
 .device-icon {
@@ -244,9 +300,9 @@ body {
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 30px;
-  height: 30px;
-  color: rgba(0, 255, 0, 0.95);
+  width: calc(var(--ring) * 0.4);
+  height: calc(var(--ring) * 0.4);
+  color: rgba(var(--level-rgb), 0.95);
 }
 
 .device-icon svg {
@@ -256,12 +312,12 @@ body {
 
 .charging {
   position: absolute;
-  top: -4px;
-  right: -4px;
-  width: 18px;
-  height: 18px;
-  color: #00ff00;
-  filter: drop-shadow(0 0 4px rgba(0, 255, 0, 0.6));
+  top: calc(var(--ring) * -0.05);
+  right: calc(var(--ring) * -0.05);
+  width: calc(var(--ring) * 0.24);
+  height: calc(var(--ring) * 0.24);
+  color: rgb(var(--level-rgb));
+  filter: drop-shadow(0 0 4px rgba(var(--level-rgb), 0.6));
 }
 
 .charging svg {
@@ -270,18 +326,20 @@ body {
 }
 
 .percentage {
-  margin-top: 10px;
-  font-size: 14px;
+  margin-top: calc(var(--ring) * 0.12);
+  font-size: max(10px, calc(var(--ring) * 0.19));
+  line-height: 1.2;
   font-weight: 700;
-  color: #00ff00;
+  color: rgb(var(--level-rgb));
   letter-spacing: 0.02em;
-  text-shadow: 0 0 12px rgba(0, 255, 0, 0.35);
+  text-shadow: 0 0 12px rgba(var(--level-rgb), 0.35);
 }
 
 .placeholder {
   color: rgba(0, 255, 0, 0.25);
-  font-size: 13px;
-  margin-top: 10px;
+  font-size: max(10px, calc(var(--ring) * 0.17));
+  line-height: 1.2;
+  margin-top: calc(var(--ring) * 0.12);
   font-weight: 500;
 }
 
@@ -294,185 +352,23 @@ body {
   color: rgba(0, 255, 0, 0.2);
 }
 
-.volume-split {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 0 0 auto;
-  flex-shrink: 0;
-  margin-top: 12px;
-  padding-top: 10px;
-  border-top: 1px solid rgba(0, 255, 0, 0.1);
-  -webkit-app-region: no-drag;
-}
-
-.volume-split-line {
-  flex: 1;
-  min-width: 8px;
-  height: 1px;
-  background: rgba(0, 255, 0, 0.14);
-}
-
-.volume-panel-toggle {
-  flex: 0 0 auto;
-  width: 30px;
-  height: 24px;
-  padding: 0;
-  border: 1px solid rgba(0, 255, 0, 0.35);
-  border-radius: 6px;
-  background: rgba(0, 255, 0, 0.1);
-  color: #00ff00;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.2s, border-color 0.2s, transform 0.15s;
-  -webkit-app-region: no-drag;
-}
-
-.volume-panel-toggle:hover {
-  background: rgba(0, 255, 0, 0.18);
-  border-color: rgba(0, 255, 0, 0.5);
-}
-
-.volume-panel-toggle:active {
-  transform: scale(0.94);
-}
-
-.volume-panel-toggle-icon {
-  font-size: 12px;
-  line-height: 1;
-  display: block;
-}
-
-.widget--volume-collapsed .volume-rows {
-  display: none;
-}
-
-.volume-rows {
-  flex: 0 0 auto;
-  flex-shrink: 0;
-  margin-top: 8px;
-  padding-top: 0;
-  border-top: none;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  -webkit-app-region: no-drag;
-  min-height: 0;
-}
-
-/* Small window: rings-only style (fits ~50% default size in a corner). */
+/* Small window: tighter padding. Device sizes scale on their own (see .devices). */
 .widget--compact {
   padding: 12px 14px 12px;
   border-radius: 14px;
 }
 
+/* Compact: same corner and hover behaviour, smaller boxes so they clear the rings. */
 .widget--compact .refresh-btn {
-  top: 4px;
-  right: 6px;
-  width: 24px;
-  height: 24px;
+  top: 2px;
+  right: 24px;
+  width: 20px;
+  height: 20px;
   font-size: 15px;
 }
 
-/* Compact: no room beside the rings, so the controls become bare glyphs in the two top corners
-   (the only spots the round rings leave free). */
-.widget--compact .refresh-btn {
-  top: 2px;
-  left: 2px;
-  right: auto;
-  width: 20px;
-  height: 20px;
-  border-color: transparent;
-  background: transparent;
-  opacity: 0.6;
-}
-
 .widget--compact .hide-btn {
-  left: auto;
   right: 2px;
-}
-
-.widget--compact .refresh-btn:hover {
-  opacity: 1;
-  background: rgba(0, 255, 0, 0.15);
-}
-
-.widget--compact .devices {
-  gap: 6px;
-  margin-top: 4px;
-}
-
-.widget--compact .percentage {
-  margin-top: 4px;
-  font-size: 11px;
-  letter-spacing: 0.01em;
-  line-height: 1.1;
-}
-
-.widget--compact .placeholder {
-  margin-top: 4px;
-  font-size: 10px;
-}
-
-.widget--compact .device-slot,
-.widget--compact .device-slot svg.ring {
-  width: 54px;
-  height: 54px;
-}
-
-.widget--compact .device-icon {
-  width: 22px;
-  height: 22px;
-}
-
-.widget--compact .charging {
-  width: 14px;
-  height: 14px;
-  top: -2px;
-  right: -2px;
-}
-
-.widget--compact .volume-split {
-  margin-top: 8px;
-  padding-top: 6px;
-}
-
-.widget--compact .volume-panel-toggle {
-  width: 26px;
-  height: 20px;
-}
-
-.widget--compact .volume-row-title {
-  display: none;
-}
-
-.widget--compact .volume-row {
-  gap: 6px;
-}
-
-.widget--compact .volume-row-body {
-  margin-top: 0;
-}
-
-.widget--compact .volume-track {
-  height: 14px;
-}
-
-.widget--compact .volume-pct {
-  flex: 0 0 30px;
-  font-size: 10px;
-}
-
-.widget--compact .volume-row-label svg {
-  width: 14px;
-  height: 14px;
-}
-
-.widget--compact .volume-rows {
-  gap: 6px;
-  margin-top: 6px;
 }
 
 body.context-menu-open .widget {
@@ -499,8 +395,7 @@ body.context-menu-open .widget {
   -webkit-app-region: no-drag;
 }
 
-.synapse-warning[hidden],
-.synapse-warning-open[hidden] {
+.synapse-warning[hidden] {
   display: none;
 }
 
@@ -521,24 +416,6 @@ body.context-menu-open .widget {
 .synapse-warning-text strong {
   color: #ffbe28;
   font-size: 12px;
-}
-
-.synapse-warning-open {
-  flex: 0 0 auto;
-  padding: 5px 9px;
-  border: 1px solid rgba(0, 255, 0, 0.45);
-  border-radius: 6px;
-  background: rgba(0, 255, 0, 0.15);
-  color: #00ff00;
-  font-family: inherit;
-  font-size: 11px;
-  font-weight: 600;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.synapse-warning-open:hover {
-  background: rgba(0, 255, 0, 0.25);
 }
 
 .synapse-warning-close {
@@ -647,145 +524,4 @@ body.context-menu-open .widget {
   height: 1px;
   margin: 5px 4px;
   background: rgba(0, 255, 0, 0.14);
-}
-
-.volume-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.volume-row-label {
-  flex: 0 0 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(0, 255, 0, 0.85);
-  filter: drop-shadow(0 0 4px rgba(0, 255, 0, 0.25));
-}
-
-.volume-row-label svg {
-  width: 18px;
-  height: 18px;
-}
-
-.volume-row-body {
-  flex: 1;
-  min-width: 0;
-}
-
-.volume-row-title {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(0, 255, 0, 0.45);
-  margin-bottom: 4px;
-}
-
-.volume-track {
-  position: relative;
-  height: 18px;
-  border-radius: 6px;
-  background: rgba(0, 255, 0, 0.08);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
-  border: 1px solid rgba(0, 255, 0, 0.15);
-  overflow: visible;
-  cursor: pointer;
-}
-
-.volume-fill {
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  height: 6px;
-  border-radius: 3px;
-  width: 0%;
-  background: linear-gradient(90deg, rgba(0, 255, 0, 0.55), #00ff00);
-  box-shadow: 0 0 10px rgba(0, 255, 0, 0.35);
-  transition: width 0.2s ease;
-  pointer-events: none;
-}
-
-.volume-knob {
-  appearance: none;
-  -webkit-appearance: none;
-  position: absolute;
-  top: 50%;
-  left: 0%;
-  width: 14px;
-  height: 14px;
-  margin: 0;
-  padding: 0;
-  border-radius: 50%;
-  transform: translate(-50%, -50%);
-  background: radial-gradient(circle at 32% 28%, #ccffcc, #00ff00 45%, #00aa00);
-  border: 2px solid rgba(0, 50, 0, 0.85);
-  box-shadow:
-    0 0 10px rgba(0, 255, 0, 0.55),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  cursor: grab;
-  z-index: 2;
-  pointer-events: auto;
-  -webkit-app-region: no-drag;
-}
-
-.volume-knob:active {
-  cursor: grabbing;
-  box-shadow:
-    0 0 14px rgba(0, 255, 0, 0.75),
-    inset 0 1px 0 rgba(255, 255, 255, 0.45);
-}
-
-.volume-track:focus-visible {
-  outline: 1px solid rgba(0, 255, 0, 0.55);
-  outline-offset: 2px;
-}
-
-.volume-knob:focus-visible {
-  outline: 2px solid rgba(0, 255, 0, 0.8);
-  outline-offset: 2px;
-}
-
-.volume-rows.volume-dragging .volume-fill {
-  transition: none;
-}
-
-.volume-row.muted .volume-fill {
-  background: linear-gradient(90deg, rgba(255, 68, 68, 0.4), #ff4444);
-  box-shadow: 0 0 8px rgba(255, 68, 68, 0.25);
-}
-
-.volume-pct {
-  flex: 0 0 36px;
-  text-align: right;
-  font-size: 12px;
-  font-weight: 700;
-  color: #00ff00;
-  text-shadow: 0 0 8px rgba(0, 255, 0, 0.3);
-}
-
-.volume-row.muted .volume-pct {
-  color: #ff6666;
-  text-shadow: 0 0 6px rgba(255, 68, 68, 0.25);
-}
-
-.volume-rows.unavailable .volume-row-title,
-.volume-rows.unavailable .volume-pct {
-  color: rgba(0, 255, 0, 0.25);
-}
-
-.volume-rows.unavailable .volume-fill {
-  width: 0 !important;
-  background: rgba(0, 255, 0, 0.1);
-  box-shadow: none;
-}
-
-.volume-rows.unavailable .volume-knob {
-  display: none;
-}
-
-.volume-rows.unavailable .volume-track {
-  cursor: default;
 }
