@@ -60,6 +60,8 @@ class WatcherV4 extends WatchProcess {
     this.readPending = false;
     this.reading = false;
     this.latestParsedTimestamp = '';
+    /** Set after the first read, which goes through every log for devices that are off now. */
+    this.historyLoaded = false;
   }
 
   start() {
@@ -212,9 +214,12 @@ class WatcherV4 extends WatchProcess {
     if (!this.synapseV4LogPath) return;
     try {
       // Newest log first; right after Synapse rotates its logs the newest file has no
-      // battery lines yet, so fall back to older ones until one has data.
+      // battery lines yet, so fall back to older ones until one has data. The first read (and a
+      // manual refresh) reads every log, so devices that are off now still show from their
+      // earlier readings.
       const paths = this.candidatePaths.length ? this.candidatePaths : [this.synapseV4LogPath];
-      let lastMatch = null;
+      const readHistory = forceRefresh || !this.historyLoaded;
+      const filesNewestFirst = [];
       for (const p of paths) {
         let log;
         try {
@@ -222,65 +227,52 @@ class WatcherV4 extends WatchProcess {
         } catch (_) {
           continue;
         }
-        const batteryStateRegex = /^\[(?<timestamp>.+?)\].*connectingDeviceData: (?<json>.+)$/gm;
-        const matches = [];
-        let m;
-        while ((m = batteryStateRegex.exec(log))) {
-          matches.push({ timestamp: m.groups.timestamp, jsonStr: m.groups.json });
-        }
-        if (matches.length > 0) {
-          lastMatch = matches[matches.length - 1];
-          break;
-        }
+        const matches = extractDeviceLists(log);
+        if (matches.length > 0) filesNewestFirst.push(matches);
+        if (!readHistory && matches.length > 0) break;
       }
-      if (!lastMatch) return;
-      let devicesList;
-      try {
-        devicesList = JSON.parse(lastMatch.jsonStr);
-      } catch (_) {
+      if (filesNewestFirst.length === 0) return;
+      const newest = filesNewestFirst[0];
+      const lastMatch = newest[newest.length - 1];
+
+      if (readHistory) {
+        this.historyLoaded = true;
+        for (const matches of filesNewestFirst.slice().reverse()) {
+          for (const m of matches) if (m !== lastMatch) this.rememberDevices(m.jsonStr);
+        }
+      } else if (this.latestParsedTimestamp === lastMatch.timestamp) {
         return;
       }
-      if (!forceRefresh && this.latestParsedTimestamp === lastMatch.timestamp) return;
       this.latestParsedTimestamp = lastMatch.timestamp;
 
-      const list = Array.isArray(devicesList) ? devicesList : [devicesList];
+      const entries = parseDeviceList(lastMatch.jsonStr);
+      if (!entries) return;
       const parsed = [];
-      for (const x of list) {
-        if (!x || typeof x !== 'object') continue;
-        const power = x.powerStatus && typeof x.powerStatus === 'object' ? x.powerStatus : null;
-        const rawLevel = readBatteryLevel(power);
-        // Devices without a battery (wired-only) have nothing to show.
-        if (!x.hasBattery && rawLevel === null) continue;
-        const handle = x.serialNumber || x.deviceContainerId || 'unknown';
-        const name = (x.name && (x.name.en || x.name.en_US || Object.values(x.name)[0])) || 'Razer Device';
-        const prev = this.devices.get(handle);
+      for (const e of entries) {
+        const prev = this.devices.get(e.handle);
         const prevLevel = prev && Number.isFinite(prev.batteryPercentage) ? prev.batteryPercentage : null;
-        // null = no reading yet: the device is listed but has never reported a level.
-        let batteryPercentage = rawLevel !== null ? rawLevel : prevLevel;
-        const s = String((power && power.chargingStatus) || '').toLowerCase().trim();
-        const apiSaysCharging = s === 'charging' || s === 'charge';
-        // Synapse keeps a switched-off or out-of-range device in its list at 0% and not charging.
-        // Treat that as disconnected and keep the last real reading, so the icon goes grey at the
-        // old level instead of showing an empty red battery.
-        const connected = batteryPercentage !== null && !(batteryPercentage === 0 && !apiSaysCharging);
-        if (!connected && batteryPercentage === 0) batteryPercentage = prevLevel > 0 ? prevLevel : null;
-        parsed.push({
-          handle,
-          name,
-          batteryPercentage,
-          apiSaysCharging,
-          connected,
-        });
+        let batteryPercentage = e.level !== null ? e.level : prevLevel;
+        let connected;
+        if (e.noBattery) {
+          // A wired device without a battery: listed means plugged in; it has no level to show.
+          connected = true;
+          batteryPercentage = null;
+        } else {
+          // Synapse keeps a switched-off or out-of-range device in its list at 0% and not charging,
+          // or without a level. Treat that as disconnected and keep the last real reading, so the
+          // icon goes grey at the old level instead of showing an empty red battery.
+          connected = e.level !== null && !(e.level === 0 && !e.charging);
+          if (!connected) batteryPercentage = prevLevel > 0 ? prevLevel : null;
+        }
+        parsed.push({ ...e, batteryPercentage, connected });
       }
-      // Synapse often reports "charging" for all devices; show lightning only for one. Prefer the one with highest battery (likely the one plugged in and full).
       this.receivedData = true;
-      const chargingCandidates = parsed.filter((d) => d.apiSaysCharging && d.connected);
+      // Synapse often reports "charging" for all devices; show lightning only for one. Prefer the one with highest battery (likely the one plugged in and full).
+      const chargingCandidates = parsed.filter((d) => d.charging && d.connected && d.batteryPercentage !== null);
       const onlyOneChargingHandle =
-        chargingCandidates.length > 1
-          ? (chargingCandidates.sort((a, b) => b.batteryPercentage - a.batteryPercentage)[0]?.handle ?? null)
-          : chargingCandidates.length === 1
-            ? chargingCandidates[0].handle
-            : null;
+        chargingCandidates.length > 0
+          ? chargingCandidates.sort((a, b) => b.batteryPercentage - a.batteryPercentage)[0].handle
+          : null;
       // A device missing from Synapse's latest list is disconnected too (e.g. its dongle was
       // unplugged) and keeps its last battery reading.
       const present = new Set(parsed.map((d) => d.handle));
@@ -294,6 +286,7 @@ class WatcherV4 extends WatchProcess {
           batteryPercentage: d.batteryPercentage,
           isCharging: onlyOneChargingHandle === d.handle,
           isConnected: d.connected,
+          noBattery: d.noBattery,
         });
       }
       this.onDeviceUpdate(this.devices);
@@ -301,6 +294,65 @@ class WatcherV4 extends WatchProcess {
       console.warn('WatcherV4 read error:', e.message);
     }
   }
+
+  /**
+   * Add the devices of an older device list as disconnected, keeping their latest real reading.
+   * Lists are fed oldest first, so a later reading replaces an earlier one.
+   */
+  rememberDevices(jsonStr) {
+    const entries = parseDeviceList(jsonStr);
+    if (!entries) return;
+    for (const e of entries) {
+      const prev = this.devices.get(e.handle);
+      const real = e.level !== null && !(e.level === 0 && !e.charging) ? e.level : null;
+      const prevLevel = prev && Number.isFinite(prev.batteryPercentage) ? prev.batteryPercentage : null;
+      this.devices.set(e.handle, {
+        name: e.name,
+        handle: e.handle,
+        batteryPercentage: e.noBattery ? null : real !== null ? real : prevLevel,
+        isCharging: false,
+        isConnected: false,
+        noBattery: e.noBattery,
+      });
+    }
+  }
+}
+
+/** Every device list Synapse logged in this file, oldest first. */
+function extractDeviceLists(log) {
+  const rx = /^\[(?<timestamp>.+?)\].*connectingDeviceData: (?<json>.+)$/gm;
+  const matches = [];
+  let m;
+  while ((m = rx.exec(log))) matches.push({ timestamp: m.groups.timestamp, jsonStr: m.groups.json });
+  return matches;
+}
+
+/**
+ * One logged device list as { handle, name, level, charging, noBattery } entries; level is null
+ * when Synapse gives none. Every device is kept, including ones without a battery.
+ */
+function parseDeviceList(jsonStr) {
+  let raw;
+  try {
+    raw = JSON.parse(jsonStr);
+  } catch (_) {
+    return null;
+  }
+  const entries = [];
+  for (const x of Array.isArray(raw) ? raw : [raw]) {
+    if (!x || typeof x !== 'object') continue;
+    const power = x.powerStatus && typeof x.powerStatus === 'object' ? x.powerStatus : null;
+    const level = readBatteryLevel(power);
+    const s = String((power && power.chargingStatus) || '').toLowerCase().trim();
+    entries.push({
+      handle: String(x.serialNumber || x.deviceContainerId || 'unknown'),
+      name: (x.name && (x.name.en || x.name.en_US || Object.values(x.name)[0])) || 'Razer Device',
+      level,
+      charging: s === 'charging' || s === 'charge',
+      noBattery: x.hasBattery === false && level === null,
+    });
+  }
+  return entries;
 }
 
 module.exports = { WatcherV4, SynapseV4LogDir, SYSTRAY_LOG_RE };

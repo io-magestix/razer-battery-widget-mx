@@ -104,6 +104,7 @@ function saveKnownDevices(devices) {
     handle: String(d.handle),
     name: String(d.name || '').trim(),
     batteryPercentage: Number.isFinite(d.batteryPercentage) ? d.batteryPercentage : null,
+    ...(d.noBattery ? { noBattery: true } : {}),
   }));
   const json = JSON.stringify(list, null, 2);
   if (json === knownDevicesJson) return;
@@ -350,6 +351,7 @@ function sharedMenuItems() {
  * device that has never reported its charge.
  */
 function deviceStatus(it) {
+  if (it.noBattery) return 'no battery';
   if (it.known === false) return 'not connected yet, battery level unknown';
   if (it.connected === false) return `disconnected, last ${it.pct}%`;
   return `${it.pct}%${it.charging ? ' (charging)' : ''}`;

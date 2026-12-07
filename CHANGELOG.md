@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Every device Synapse has ever listed shows at startup** — with Synapse 4 the app now reads all of Synapse's logs on its first read, not just the latest device list, so a mouse or headset that is asleep when the app starts appears right away, grey at its last real reading. **Refresh now** re-reads them all.
+- **Devices without a battery are no longer skipped** — wired devices get an icon too, with "no battery" in the tooltip; hide the ones you don't want from their menu.
+
 ## [1.14.0] — 2026-12-07
 
 ### Changed

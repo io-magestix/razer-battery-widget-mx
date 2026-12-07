@@ -331,6 +331,7 @@
       const known = Number.isFinite(d.batteryPercentage);
       const pct = known ? Math.max(0, Math.min(100, Math.round(d.batteryPercentage))) : 0;
       const connected = known && isConnected(d);
+      const noBattery = !!d.noBattery;
       const charging = connected && !!d.isCharging;
       const override = deviceOverrides[deviceKey(d)];
       items.push({
@@ -341,6 +342,7 @@
         override: ICON_TYPES.includes(override) ? override : null,
         pct,
         known,
+        noBattery,
         charging,
         connected,
         icons: Object.fromEntries(TRAY_PX.map((px) => [px, drawTrayIconDataURL(px, pct, charging, type, connected)])),

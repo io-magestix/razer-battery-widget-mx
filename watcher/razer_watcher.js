@@ -21,6 +21,7 @@ class RazerWatcher {
         batteryPercentage: d.batteryPercentage == null || !Number.isFinite(pct) ? null : pct,
         isCharging: false,
         isConnected: false,
+        noBattery: !!d.noBattery,
       });
     }
     this.process = null;
