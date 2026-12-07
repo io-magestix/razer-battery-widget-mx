@@ -13,7 +13,7 @@
     },
   ];
 
-  /** One device of each of these types gets a fixed, per-type tray icon; the menu can turn them off. */
+  /** One device of each of these types gets a fixed, per-type tray icon (a stable tray GUID). */
   const SLOT_TYPES = ['headphones', 'keyboard', 'mouse'];
 
   /** Every icon a device can be shown with; "other" is the fallback for unrecognised names. */
@@ -27,7 +27,6 @@
     return null;
   }
 
-  let deviceVisibility = { headphones: true, keyboard: true, mouse: true };
   /** Per-device choices from the tray menu, keyed by lowercase device name. */
   let deviceOverrides = {};
   let lastDevices = [];
@@ -63,9 +62,9 @@
   }
 
   /**
-   * The best device of each slot type gets that slot's icon; every other visible device (speakers,
-   * controllers, unrecognised names, a second mouse...) gets its own icon. Devices hidden from the
-   * menu, and devices of a turned-off slot type, are left out.
+   * The best device of each slot type gets that slot's icon; every other device (speakers,
+   * controllers, unrecognised names, a second mouse...) gets its own icon. Only devices hidden
+   * from the menu are left out.
    */
   function pickDevices(devices) {
     const entries = [];
@@ -76,11 +75,11 @@
       if (candidates.length > 0) best[key] = candidates.reduce(preferBetterBatteryReading);
     }
     for (const key of SLOT_TYPES) {
-      if (best[key] && deviceVisibility[key] !== false) entries.push({ type: key, device: best[key], slot: true });
+      if (best[key]) entries.push({ type: key, device: best[key], slot: true });
     }
     for (const d of shown) {
       const type = resolveDeviceType(d);
-      if (SLOT_TYPES.includes(type) && (best[type] === d || deviceVisibility[type] === false)) continue;
+      if (best[type] === d) continue;
       entries.push({ type, device: d, slot: false });
     }
     return entries;
@@ -348,8 +347,6 @@
   }
 
   function applySettings(s) {
-    const v = (s && s.deviceVisibility) || {};
-    deviceVisibility = { headphones: v.headphones !== false, keyboard: v.keyboard !== false, mouse: v.mouse !== false };
     deviceOverrides = {};
     for (const [k, val] of Object.entries((s && s.deviceOverrides) || {})) {
       if (val === 'hidden' || ICON_TYPES.includes(val)) deviceOverrides[k] = val;

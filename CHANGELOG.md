@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Every device gets a tray icon** — the only way to hide one is now **Hide this device** in its menu. The **Devices** toggles (Headphones / Keyboard / Mouse) are gone, and a type turned off with them in an earlier version shows again.
+
 ## [1.12.1] — 2026-12-04
 
 ### Fixed

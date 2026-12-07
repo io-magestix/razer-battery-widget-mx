@@ -39,11 +39,11 @@ function loadSettings() {
   try {
     const data = fs.readFileSync(SETTINGS_PATH, 'utf8');
     const defaults = defaultSettings();
-    const parsed = JSON.parse(data);
+    // deviceVisibility held the removed Headphones/Keyboard/Mouse toggles; drop it so it can't hide anything.
+    const { deviceVisibility: _removed, ...parsed } = JSON.parse(data);
     return {
       ...defaults,
       ...parsed,
-      deviceVisibility: { ...defaults.deviceVisibility, ...(parsed.deviceVisibility || {}) },
       deviceOverrides: { ...(parsed.deviceOverrides || {}) },
     };
   } catch (_) {
@@ -54,7 +54,6 @@ function loadSettings() {
 function defaultSettings() {
   return {
     openAtLogin: true,
-    deviceVisibility: { headphones: true, keyboard: true, mouse: true },
     /** Per-device icon choice or "hidden", keyed by lowercase device name (absent = auto-detect). */
     deviceOverrides: {},
   };
@@ -242,7 +241,7 @@ function showAppTray() {
   if (!icon.isEmpty() && process.platform === 'win32') icon = icon.resize({ width: 16, height: 16 });
   appTray = createTrayIcon(icon, 'main');
   appTray.setToolTip(appTrayTooltip());
-  appTray.setContextMenu(Menu.buildFromTemplate(sharedMenuItems(appTray)));
+  appTray.setContextMenu(Menu.buildFromTemplate(sharedMenuItems()));
 }
 
 function hideAppTray() {
@@ -267,13 +266,6 @@ const DEVICE_ICON_TYPES = [
   { key: 'other', label: 'Other device' },
 ];
 
-function setDeviceTypeVisible(typeKey, visible) {
-  const settings = loadSettings();
-  settings.deviceVisibility = { ...settings.deviceVisibility, [typeKey]: !!visible };
-  saveSettings(settings);
-  pushSettingsToRenderer();
-}
-
 const DEVICE_OVERRIDE_VALUES = [...DEVICE_ICON_TYPES.map((t) => t.key), 'hidden'];
 
 function setDeviceOverride(name, value) {
@@ -287,45 +279,24 @@ function setDeviceOverride(name, value) {
   saveSettings(settings);
   pushSettingsToRenderer();
   // A hidden device's icon disappears; rebuild menus so "Hidden devices" lists it right away.
-  if (appTray) appTray.setContextMenu(Menu.buildFromTemplate(sharedMenuItems(appTray)));
+  if (appTray) appTray.setContextMenu(Menu.buildFromTemplate(sharedMenuItems()));
 }
 
 
-/** Native menus always close on click; reopen right away so toggling several devices is quick. */
-function reopenMenu(t) {
-  setTimeout(() => {
-    if (isQuitting || !t || t.isDestroyed()) return;
-    try {
-      t.popUpContextMenu();
-    } catch (_) {}
-  }, 0);
-}
-
-/** Menu items every tray icon shares: device slots, hidden devices, refresh, startup, quit. */
-function sharedMenuItems(t) {
+/** Menu items every tray icon shares: hidden devices, refresh, startup, quit. */
+function sharedMenuItems() {
   const settings = loadSettings();
-  const vis = settings.deviceVisibility || {};
   const hidden = Object.keys(settings.deviceOverrides).filter((k) => settings.deviceOverrides[k] === 'hidden');
   return [
-    { label: 'Devices', enabled: false },
-    ...DEVICE_SLOT_TYPES.map(({ key, label }) => ({
-      label,
-      type: 'checkbox',
-      checked: vis[key] !== false,
-      click: (item) => {
-        setDeviceTypeVisible(key, item.checked);
-        reopenMenu(t);
-      },
-    })),
     ...(hidden.length
       ? [
           {
             label: 'Hidden devices',
             submenu: hidden.map((name) => ({ label: `Show ${name}`, click: () => setDeviceOverride(name, null) })),
           },
+          { type: 'separator' },
         ]
       : []),
-    { type: 'separator' },
     { label: 'Refresh now', click: () => tickDevicesFromMain() },
     {
       label: 'Start with Windows',
@@ -366,7 +337,7 @@ function deviceMenu(t, it) {
     },
     { label: 'Hide this device', click: () => setDeviceOverride(name, 'hidden') },
     { type: 'separator' },
-    ...sharedMenuItems(t),
+    ...sharedMenuItems(),
   ]);
 }
 
@@ -440,7 +411,7 @@ function updateDeviceTrays(list) {
   }
   if (deviceTrays.size > 0) hideAppTray();
   else showAppTray();
-  if (appTray) appTray.setContextMenu(Menu.buildFromTemplate(sharedMenuItems(appTray)));
+  if (appTray) appTray.setContextMenu(Menu.buildFromTemplate(sharedMenuItems()));
 }
 
 /** A second launch can't open anything new, so show the existing app's menu as a sign of life. */
