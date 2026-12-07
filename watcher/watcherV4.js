@@ -246,22 +246,24 @@ class WatcherV4 extends WatchProcess {
       const list = Array.isArray(devicesList) ? devicesList : [devicesList];
       const parsed = [];
       for (const x of list) {
-        if (!x.powerStatus || typeof x.powerStatus !== 'object') continue;
-        const rawLevel = readBatteryLevel(x.powerStatus);
+        if (!x || typeof x !== 'object') continue;
+        const power = x.powerStatus && typeof x.powerStatus === 'object' ? x.powerStatus : null;
+        const rawLevel = readBatteryLevel(power);
+        // Devices without a battery (wired-only) have nothing to show.
         if (!x.hasBattery && rawLevel === null) continue;
         const handle = x.serialNumber || x.deviceContainerId || 'unknown';
         const name = (x.name && (x.name.en || x.name.en_US || Object.values(x.name)[0])) || 'Razer Device';
         const prev = this.devices.get(handle);
-        let batteryPercentage = rawLevel;
-        if (batteryPercentage === null && prev) batteryPercentage = prev.batteryPercentage;
-        if (batteryPercentage === null) continue;
-        const s = String(x.powerStatus.chargingStatus || '').toLowerCase().trim();
+        const prevLevel = prev && Number.isFinite(prev.batteryPercentage) ? prev.batteryPercentage : null;
+        // null = no reading yet: the device is listed but has never reported a level.
+        let batteryPercentage = rawLevel !== null ? rawLevel : prevLevel;
+        const s = String((power && power.chargingStatus) || '').toLowerCase().trim();
         const apiSaysCharging = s === 'charging' || s === 'charge';
         // Synapse keeps a switched-off or out-of-range device in its list at 0% and not charging.
         // Treat that as disconnected and keep the last real reading, so the icon goes grey at the
         // old level instead of showing an empty red battery.
-        const connected = !(batteryPercentage === 0 && !apiSaysCharging);
-        if (!connected && prev && prev.batteryPercentage > 0) batteryPercentage = prev.batteryPercentage;
+        const connected = batteryPercentage !== null && !(batteryPercentage === 0 && !apiSaysCharging);
+        if (!connected && batteryPercentage === 0) batteryPercentage = prevLevel > 0 ? prevLevel : null;
         parsed.push({
           handle,
           name,
@@ -271,6 +273,7 @@ class WatcherV4 extends WatchProcess {
         });
       }
       // Synapse often reports "charging" for all devices; show lightning only for one. Prefer the one with highest battery (likely the one plugged in and full).
+      this.receivedData = true;
       const chargingCandidates = parsed.filter((d) => d.apiSaysCharging && d.connected);
       const onlyOneChargingHandle =
         chargingCandidates.length > 1

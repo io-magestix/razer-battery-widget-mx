@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Devices that are off at startup keep their icons** — the app now remembers every device it has seen (in `devices.json` next to its settings) and shows a device that is switched off or out of range in grey at its last known level, even right after a restart. A device Synapse lists but that has never reported its charge gets an empty grey icon whose tooltip says "not connected yet, battery level unknown".
+
 ## [1.13.0] — 2026-12-07
 
 ### Changed

@@ -5,10 +5,30 @@ const { WatcherV4, SynapseV4LogDir, SYSTRAY_LOG_RE } = require('./watcherV4');
 const { WatchProcess } = require('./watch_process');
 
 class RazerWatcher {
-  constructor(onDeviceUpdate) {
+  /**
+   * @param knownDevices devices remembered from earlier runs ({ handle, name, batteryPercentage });
+   *   they start out disconnected, so a device that is off at startup still gets its icon.
+   */
+  constructor(onDeviceUpdate, knownDevices = []) {
     this.onDeviceUpdate = onDeviceUpdate;
     this.devices = new Map();
+    for (const d of knownDevices) {
+      if (!d || !d.handle || !String(d.name || '').trim()) continue;
+      const pct = Number(d.batteryPercentage);
+      this.devices.set(String(d.handle), {
+        name: String(d.name).trim(),
+        handle: String(d.handle),
+        batteryPercentage: d.batteryPercentage == null || !Number.isFinite(pct) ? null : pct,
+        isCharging: false,
+        isConnected: false,
+      });
+    }
     this.process = null;
+  }
+
+  /** True once Synapse has reported devices in this run (remembered devices don't count). */
+  hasData() {
+    return !!(this.process && this.process.receivedData);
   }
 
   initialize() {
@@ -54,6 +74,7 @@ class RazerWatcher {
         if (d.isConnected !== false) byName.set(k, d);
         continue;
       }
+      // batteryPercentage is null for a device with no reading yet; it counts as 0 here.
       const pa = Number(prev.batteryPercentage) || 0;
       const pb = Number(d.batteryPercentage) || 0;
       if (pa === 0 && pb > 0) byName.set(k, d);

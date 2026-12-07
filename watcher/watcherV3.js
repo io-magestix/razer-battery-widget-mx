@@ -178,6 +178,8 @@ class WatcherV3 extends WatchProcess {
         });
       }
 
+      if (byHandle.size > 0) this.receivedData = true;
+
       const loadedIndices = new Map();
       const removedIndices = new Map();
       let m;
@@ -188,9 +190,10 @@ class WatcherV3 extends WatchProcess {
       for (const [handle, device] of this.devices) {
         const li = loadedIndices.get(handle) ?? -1;
         const ri = removedIndices.get(handle) ?? -1;
-        // Disconnected only when the last event for it is a removal; with neither event in the log
-        // (e.g. after a log rotation) a device that reports batteries counts as connected.
-        device.isConnected = ri < 0 || li > ri;
+        // Disconnected when the last event for it is a removal. With neither event in the log (e.g.
+        // after a log rotation) it counts as connected only if the log has a battery reading for it;
+        // a device remembered from an earlier run with nothing in this log stays disconnected.
+        device.isConnected = li > ri || (ri < 0 && byHandle.has(handle));
       }
 
       const chargingHandles = [...this.devices.entries()].filter(([, d]) => d.isCharging).map(([h]) => h);

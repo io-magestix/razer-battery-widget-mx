@@ -85,6 +85,37 @@ function applyOpenAtLogin(enabled) {
   }
 }
 
+/** Every device seen so far, so devices that are off at startup still get their icons. */
+const KNOWN_DEVICES_PATH = path.join(app.getPath('userData'), 'devices.json');
+let knownDevicesJson = '';
+
+function loadKnownDevices() {
+  try {
+    const list = JSON.parse(fs.readFileSync(KNOWN_DEVICES_PATH, 'utf8'));
+    return Array.isArray(list) ? list : [];
+  } catch (_) {
+    return [];
+  }
+}
+
+/** Written only when a device or its last reading changes; charging and connection state aren't kept. */
+function saveKnownDevices(devices) {
+  const list = devices.map((d) => ({
+    handle: String(d.handle),
+    name: String(d.name || '').trim(),
+    batteryPercentage: Number.isFinite(d.batteryPercentage) ? d.batteryPercentage : null,
+  }));
+  const json = JSON.stringify(list, null, 2);
+  if (json === knownDevicesJson) return;
+  knownDevicesJson = json;
+  try {
+    fs.mkdirSync(path.dirname(KNOWN_DEVICES_PATH), { recursive: true });
+    fs.writeFileSync(KNOWN_DEVICES_PATH, json, 'utf8');
+  } catch (e) {
+    console.warn('Could not save known devices:', e.message);
+  }
+}
+
 function sendToRenderer(channel, payload) {
   if (!iconWindow || iconWindow.isDestroyed()) return;
   try {
@@ -98,7 +129,9 @@ function sendToRenderer(channel, payload) {
 function pushDevicesToRenderer() {
   if (isQuitting || !razerWatcher) return;
   updateSynapseStatus();
-  sendToRenderer('devices-update', razerWatcher.listDevices());
+  const devices = razerWatcher.listDevices();
+  saveKnownDevices(devices);
+  sendToRenderer('devices-update', devices);
 }
 
 function pushSettingsToRenderer() {
@@ -125,8 +158,8 @@ let synapseWarnedThisLaunch = false;
 
 function updateSynapseStatus() {
   if (isQuitting || !razerWatcher || !watcherStartedAt) return;
-  const noData =
-    razerWatcher.listDevices().length === 0 && Date.now() - watcherStartedAt >= SYNAPSE_NO_DATA_GRACE_MS;
+  // Remembered devices are listed even without Synapse, so ask the watcher whether Synapse reported.
+  const noData = !razerWatcher.hasData() && Date.now() - watcherStartedAt >= SYNAPSE_NO_DATA_GRACE_MS;
   if (noData === synapseNoData) return;
   synapseNoData = noData;
   if (noData && !synapseWarnedThisLaunch) {
@@ -312,8 +345,12 @@ function sharedMenuItems() {
   ];
 }
 
-/** "78% (charging)", or "disconnected, last 78%" once Synapse has lost the device. */
+/**
+ * "78% (charging)", "disconnected, last 78%" once Synapse has lost the device, or a note for a
+ * device that has never reported its charge.
+ */
 function deviceStatus(it) {
+  if (it.known === false) return 'not connected yet, battery level unknown';
   if (it.connected === false) return `disconnected, last ${it.pct}%`;
   return `${it.pct}%${it.charging ? ' (charging)' : ''}`;
 }
@@ -424,7 +461,9 @@ app.whenReady().then(() => {
   applyOpenAtLogin(loadSettings().openAtLogin);
   if (process.platform === 'win32') app.setAppUserModelId('com.razer.batterywidget');
 
-  razerWatcher = new RazerWatcher(() => pushDevicesToRenderer());
+  const knownDevices = loadKnownDevices();
+  knownDevicesJson = JSON.stringify(knownDevices, null, 2);
+  razerWatcher = new RazerWatcher(() => pushDevicesToRenderer(), knownDevices);
   razerWatcher.initialize();
   razerWatcher.start();
   watcherStartedAt = Date.now();

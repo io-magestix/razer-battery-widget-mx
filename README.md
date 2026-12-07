@@ -13,6 +13,7 @@ The .exe is not code-signed, so Windows SmartScreen may warn on first launch (**
 ## Tray icons
 
 - **One icon per device**, shaped like the device and filled with its charge: bottom-up for headphones, mice and speakers, left to right for keyboards and controllers. Green, amber at 40% or less, red at 20% or less; the uncharged part is a faint shade of the same colour, so a low device reads red at a glance. A large yellow ⚡ means charging. A device Synapse has lost (switched off, out of range) turns grey at its last known level. Hover for the name and exact percentage.
+- **Devices that are off still show.** The app remembers every device it has seen, so one that is switched off when the app starts keeps its icon in grey at its last known level. A device that has never reported its charge shows as an empty grey shape with "not connected yet, battery level unknown" in its tooltip.
 - **Menu:** click or right-click a device icon for **Show as** (change its symbol), **Hide this device**, **Hidden devices** (bring a hidden device back), **Refresh now**, **Start with Windows** and **Quit**.
 - **No devices yet?** A green battery icon stands in with the same menu until device icons appear. If Synapse still sends no data after 45 s, a notification offers to open it.
 - **Windows may hide new icons** under the ^ arrow: drag them onto the taskbar, or turn them on in **Settings → Personalization → Taskbar → Other system tray icons**.

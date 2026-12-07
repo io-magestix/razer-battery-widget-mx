@@ -327,8 +327,10 @@
     const items = [];
     for (const { type, device: d, slot } of pickDevices(lastDevices)) {
       if (!d || d.handle == null) continue;
-      const pct = Math.max(0, Math.min(100, Math.round(Number(d.batteryPercentage) || 0)));
-      const connected = isConnected(d);
+      // A device that has never reported its charge is drawn as an empty grey shape.
+      const known = Number.isFinite(d.batteryPercentage);
+      const pct = known ? Math.max(0, Math.min(100, Math.round(d.batteryPercentage))) : 0;
+      const connected = known && isConnected(d);
       const charging = connected && !!d.isCharging;
       const override = deviceOverrides[deviceKey(d)];
       items.push({
@@ -338,6 +340,7 @@
         name: d.name || 'Device',
         override: ICON_TYPES.includes(override) ? override : null,
         pct,
+        known,
         charging,
         connected,
         icons: Object.fromEntries(TRAY_PX.map((px) => [px, drawTrayIconDataURL(px, pct, charging, type, connected)])),
